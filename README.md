@@ -16,8 +16,22 @@ hear is a private, browser-based listening library for web articles, public-doma
 - save works to my library and continue up to four recent works
 - navigate by chapter, seek through a work, change playback speed, skip 15 seconds, and resume saved progress
 - use media session controls and a real `<audio>` element for natural-voice playback on iphone control center and the lock screen
+- install it as an app and use it offline, and send links, text, saved pages and documents to it from the share sheet
 
 catalog metadata comes from the public catalogs. standard ebooks uses its compatible epub editions. project gutenberg text is loaded from the corresponding [gitenberg](https://www.gitenberg.org/) mirror and remains linked to the original [gutenberg](https://www.gutenberg.org/) edition.
+
+## offline and sharing
+
+hear is a progressive web app. after one online visit, a service worker (`public/sw.js`) keeps the whole app on the device, so it opens with no connection. works you've opened, imported epubs and pdfs, generated audio and downloaded voices are already stored on the device, so they play offline too. the neural runtime (onnx runtime wasm, espeak-ng) is only cached the first time you pick kitten or kokoro, so system-voice listeners never download it. a new version installs in the background and takes over on the next visit.
+
+once hear is installed (add to home screen, or install from the address bar), it shows up in the system share sheet on android and desktop chromium:
+
+- **a link** opens straight away when online. offline, it opens the copy already on the device, or waits under **shared to hear** on the home page. hear prepares it and adds it to my library when you're back online.
+- **a passage of text** (60 words or more) becomes a work as it is, with no network.
+- **a saved web page** (`.html`, or chrome's `.mhtml` "download page" files) is cleaned for listening on the device, offline, with its original address kept.
+- **an epub or pdf** is imported locally, the same as the import button.
+
+`?url=` links (the iphone shortcut and the mac bookmarklet) behave the same way: offline, they open the saved copy or join the inbox. safari on iphone and ipad doesn't support the web share target api, so the share sheet route there is still the apple shortcut. shortcuts opens links in safari, which keeps its storage apart from the home-screen app.
 
 ## satyam's collection
 

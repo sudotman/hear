@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import { allowedCoverUrl } from "./cover-policy.js";
 import { standardCatalogSource } from "./standard-catalog-policy.js";
 import { onRequestGet as handleArticleRequest } from "./functions/article.js";
@@ -157,8 +159,56 @@ function localRecoveryProxy() {
   };
 }
 
+// Writes this build's file list into dist/sw.js so the service worker can
+// precache the app shell for offline use. The neural runtime (ONNX Runtime
+// WASM, espeak-ng, transformers.js) is left out of the precache: it is cached
+// the first time a natural voice is chosen, so system-voice listeners never
+// download it.
+const NEURAL_RUNTIME_ASSET = /(?:tts-worker|kitten-runtime|kokoro|phonemizer|model-fetch|ort-wasm|transformers|onnx)/i;
+
+function hearServiceWorkerManifest() {
+  let outDir = "dist";
+  return {
+    name: "hear-service-worker-manifest",
+    apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const walk = (directory) => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => (
+        entry.isDirectory() ? walk(join(directory, entry.name)) : [join(directory, entry.name)]
+      ));
+      const files = walk(outDir)
+        .map((file) => relative(outDir, file).split(sep).join("/"))
+        .filter((file) => !file.startsWith("webgpu-test/") && !/^assets\/webgpu-?test/i.test(file))
+        .filter((file) => !["sw.js", "_headers", "_routes.json"].includes(file) && !file.endsWith(".map"))
+        .sort();
+      const hash = createHash("sha256");
+      for (const file of files) hash.update(file).update(readFileSync(join(outDir, file)));
+      const asUrl = (file) => (file === "index.html" ? "./" : `./${file}`);
+      const build = {
+        version: hash.digest("hex").slice(0, 12),
+        core: files.filter((file) => !NEURAL_RUNTIME_ASSET.test(file)).map(asUrl),
+        all: files.map(asUrl),
+      };
+      const workerPath = join(outDir, "sw.js");
+      const source = readFileSync(workerPath, "utf8");
+      const marker = "const HEAR_BUILD = null;";
+      if (!source.includes(marker)) throw new Error("dist/sw.js is missing its HEAR_BUILD marker.");
+      writeFileSync(workerPath, source.replace(marker, `const HEAR_BUILD = ${JSON.stringify(build)};`));
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [webkitReadableStreamPatch(), localCoverProxy(), localCatalogProxy(), localArticleProxy(), localRecoveryProxy()],
+  plugins: [
+    webkitReadableStreamPatch(),
+    localCoverProxy(),
+    localCatalogProxy(),
+    localArticleProxy(),
+    localRecoveryProxy(),
+    hearServiceWorkerManifest(),
+  ],
   base: "./",
   server: {
     headers: {
