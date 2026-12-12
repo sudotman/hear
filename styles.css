@@ -885,6 +885,58 @@ body.library-open .header-search {
   background: var(--ink);
 }
 
+/* Shares waiting for a connection: a quiet list under Continue listening. */
+.inbox-note {
+  margin: 0;
+  padding: 2px 0 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.inbox-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox-list > li {
+  display: flex;
+  min-width: 0;
+  padding: 10px 0;
+  gap: 16px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.inbox-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.inbox-copy > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-copy strong {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.inbox-copy small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.inbox-list .text-link {
+  flex: none;
+  font-size: 13px;
+}
+
 /* The catalogue opens with a full-width ink rule, like a section in a
    printed catalogue. */
 .catalog-section {

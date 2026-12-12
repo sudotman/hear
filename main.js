@@ -170,6 +170,9 @@ const elements = {
   engineStatus: $("#engine-status"),
   loadingCancel: $("#loading-cancel"),
   toast: $("#toast"),
+  inbox: $("#inbox"),
+  inboxList: $("#inbox-list"),
+  inboxNote: $("#inbox-note"),
 };
 
 const synth = window.speechSynthesis;
@@ -1085,11 +1088,12 @@ async function importEpub(file, { historyMode = "push" } = {}) {
         onStatus: (message) => { if (requestId === state.contentRequestId) elements.loadingDetail.textContent = message; },
       },
     );
-    if (controller.signal.aborted || requestId !== state.contentRequestId) return;
+    if (controller.signal.aborted || requestId !== state.contentRequestId) return null;
     await cacheWork(work).catch(() => {});
     activateWork(work, { historyMode });
+    return work;
   } catch (error) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error)) return null;
     showToast(error.message || "That EPUB could not be opened.");
   } finally {
     finishContentTask(controller, requestId);
@@ -1113,11 +1117,12 @@ async function importPdf(file, { historyMode = "push" } = {}) {
       signal: controller.signal,
       onStatus: (message) => { if (requestId === state.contentRequestId) elements.loadingDetail.textContent = message; },
     });
-    if (controller.signal.aborted || requestId !== state.contentRequestId) return;
+    if (controller.signal.aborted || requestId !== state.contentRequestId) return null;
     await cacheWork(work).catch(() => {});
     activateWork(work, { historyMode });
+    return work;
   } catch (error) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error)) return null;
     showToast(error.message || "That PDF could not be opened.");
   } finally {
     finishContentTask(controller, requestId);
@@ -1127,8 +1132,8 @@ async function importPdf(file, { historyMode = "push" } = {}) {
 async function importDocument(file, options = {}) {
   if (!file) return;
   try {
-    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") await importPdf(file, options);
-    else await importEpub(file, options);
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") return await importPdf(file, options);
+    return await importEpub(file, options);
   } finally {
     elements.documentInput.value = "";
   }
@@ -1411,16 +1416,22 @@ async function fetchWebArticle(sourceUrl, { signal, onStatus } = {}) {
   }
   resolvedUrl = normalizePublicArticleUrl(resolvedUrl) || sourceUrl;
   onStatus?.("Finding the article and removing page clutter");
+  return articleFromHtml(html, resolvedUrl);
+}
 
+// Also used offline, for web pages shared to Hear as saved files.
+async function articleFromHtml(html, resolvedUrl = "") {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const docLanguage = doc.documentElement.lang || "en";
   const doi = normalizeDoi(doc.querySelector(
     'meta[name="citation_doi" i], meta[name="dc.identifier" i], meta[name="doi" i]',
   )?.content) || doiFromArticleUrl(resolvedUrl);
   doc.querySelectorAll("script, style, template, noscript, iframe, object, embed").forEach((element) => element.remove());
-  const base = doc.createElement("base");
-  base.href = resolvedUrl;
-  doc.head.prepend(base);
+  if (resolvedUrl) {
+    const base = doc.createElement("base");
+    base.href = resolvedUrl;
+    doc.head.prepend(base);
+  }
 
   let readable;
   try {
@@ -1451,18 +1462,18 @@ async function fetchWebArticle(sourceUrl, { signal, onStatus } = {}) {
     );
   }
 
-  const sourceLabel = webSourceLabel(resolvedUrl, readable.siteName);
+  const sourceLabel = resolvedUrl ? webSourceLabel(resolvedUrl, readable.siteName) : cleanText(readable.siteName) || "Saved page";
   const byline = cleanText(readable.byline || "").replace(/^by\s+/i, "");
   const language = String(readable.lang || docLanguage || "en").trim().replaceAll("_", "-") || "en";
   return {
-    key: `web:${resolvedUrl}`,
+    key: resolvedUrl ? `web:${resolvedUrl}` : `page:${cleanText(readable.title)}:${readableWords}`,
     kind: "article",
     lang: language,
     title: cleanText(readable.title),
     author: byline || sourceLabel,
     description: conciseText(readable.excerpt, 320) || `A clean listening edition from ${sourceLabel}.`,
     image: "",
-    source: "web",
+    source: resolvedUrl ? "web" : "local",
     sourceLabel,
     sourceUrl: resolvedUrl,
     catalogItem: null,
@@ -1721,7 +1732,7 @@ function renderArticle(article) {
     : article.source === "wikipedia"
       ? `From ${article.lang}.wikipedia.org`
       : article.source === "local"
-        ? "Private PDF · on this device"
+        ? `${article.sourceLabel === "My PDF" ? "Private PDF" : article.sourceLabel} · on this device`
         : `From ${article.sourceLabel}${article.provenanceLabel ? ` · via ${article.provenanceLabel}` : ""}`;
   elements.sourceLink.hidden = !article.sourceUrl;
   elements.sourceLink.href = article.sourceUrl || "#";
@@ -3138,18 +3149,65 @@ function activateWork(work, { historyMode = "push" } = {}) {
   if (state.currentIndex > 0) showToast(`Ready to resume ${work.title}`);
 }
 
+// fetch() rejects with a TypeError when the network is gone.
+function isNetworkError(error) {
+  return error?.name === "TypeError" && /fetch|network|load failed/i.test(error.message || "");
+}
+
+let inboxPromise = null;
+function shareInbox() {
+  inboxPromise ||= import("./inbox.js").then(({ createInbox }) => createInbox({
+    parseArticleInput,
+    safeLanguage,
+    getCachedWork,
+    libraryEntries,
+    activateWork,
+    navigateToLibrary,
+    hasWork: () => Boolean(state.article),
+    openArticle: loadArticle,
+    prepareArticle: async (rawInput) => {
+      const parsed = parseArticleInput(rawInput);
+      const article = parsed.type === "web"
+        ? await fetchWebArticle(parsed.url)
+        : await fetchArticle(parsed.title, parsed.lang, true);
+      await cacheWork(article).catch(() => {});
+      rememberWork(article);
+      return article;
+    },
+    importDocument,
+    articleFromHtml,
+    openWork: async (work) => {
+      await cacheWork(work).catch(() => {});
+      activateWork(work);
+    },
+    rememberWork: async (work) => {
+      await cacheWork(work).catch(() => {});
+      rememberWork(work);
+    },
+    showToast,
+    elements,
+  }));
+  return inboxPromise;
+}
+
 async function loadArticle(rawInput, {
   historyMode = "push",
   originalSourceUrl = "",
   provenanceLabel = "",
+  queueOffline = true,
 } = {}) {
   let parsed;
   try {
     parsed = parseArticleInput(rawInput);
   } catch (error) {
     showToast(error.message);
-    return;
+    return null;
   }
+
+  // Offline: open the copy already on this device, or keep the link in the
+  // inbox until there's a connection.
+  const openOffline = async () => (await shareInbox()).openOffline(rawInput, { historyMode, queue: queueOffline });
+  if (!navigator.onLine) return openOffline();
 
   if (!elements.startView.hidden) {
     setDiscoveryMode("articles", { focus: false });
@@ -3174,8 +3232,13 @@ async function loadArticle(rawInput, {
     }
     await cacheWork(article).catch(() => {});
     activateWork(article, { historyMode });
+    return article;
   } catch (error) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error)) return null;
+    if (isNetworkError(error)) {
+      finishContentTask(controller, requestId);
+      return openOffline();
+    }
     const recoverableCodes = new Set(["access-denied", "missing", "non-html", "unavailable", "unreadable", "limited"]);
     if (
       parsed.type === "web"
@@ -3192,10 +3255,11 @@ async function loadArticle(rawInput, {
       if (controller.signal.aborted || requestId !== state.contentRequestId) return;
       if (alternatives.length) {
         showRecoveryOptions(alternatives, parsed.url);
-        return;
+        return null;
       }
     }
     showToast(error.message || "I couldn’t prepare that article.");
+    return null;
   } finally {
     finishContentTask(controller, requestId);
   }
@@ -3694,5 +3758,13 @@ window.addEventListener("popstate", (event) => {
   resolveCurrentRoute({ historyMode: "none", routeState: event.state });
 });
 
-resolveCurrentRoute({ historyMode: "replace" });
+// Links, text and files shared to Hear (sw.js) or saved while offline.
+const sharedId = new URLSearchParams(location.search).get("shared");
+if (sharedId) {
+  history.replaceState(libraryRouteState(), "", location.pathname);
+  if (sharedId === "failed") showToast("Hear couldn’t receive that share. Try sharing it again.");
+}
+resolveCurrentRoute({ historyMode: "replace" }).finally(() => {
+  shareInbox().then((inbox) => inbox.processPending({ openId: sharedId || "" }));
+});
 registerHearServiceWorker(() => showToast("A Hear update is ready for your next visit."));

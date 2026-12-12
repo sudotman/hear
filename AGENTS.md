@@ -21,6 +21,8 @@ Hear (repo `hearwiki`) is a Vite-powered static web app that turns Wikipedia art
 - `webgpu-test/` — isolated WebGPU stress harness (20× RTF, Transformers.js Kokoro FP32) — run before allowing WebGPU on a new iOS/Safari release.
 - `.github/workflows/deploy-pages.yml` — Cloudflare Pages deploy (expects `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`, project `hearwiki`), not GitHub Pages.
 - `public/_headers` — `Cross-Origin-Opener-Policy`/`Cross-Origin-Embedder-Policy` for WASM threading.
+- `public/sw.js` + `pwa.js` — service worker (production only). `npm run build` writes the build's file list into `dist/sw.js` (`hearServiceWorkerManifest` in `vite.config.js`): the app shell is precached, the neural runtime is cached on first use only, and cached pages are re-served with COOP/COEP. Cache lookups use `ignoreVary` (hosts send `Vary: Origin`). Also receives Web Share Target POSTs at `./share-target` into the `hear-inbox` IndexedDB.
+- `inbox.js` — lazy-loaded share inbox: classifies shares (link / passage / saved HTML or MHTML page / EPUB / PDF), opens them, queues links opened offline, and prepares queued items when back online. The manifest's `share_target` must stay in step with `receiveShare` in `sw.js`.
 
 ## Development
 

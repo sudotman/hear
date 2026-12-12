@@ -1,7 +1,7 @@
 {
   "name": "Hear — the written world, spoken",
   "short_name": "Hear",
-  "description": "A private, on-device listening library for books and Wikipedia articles.",
+  "description": "A private, on-device listening library for books, articles and documents. Works offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -20,5 +20,40 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
-  ]
+  ],
+  "id": "./",
+  "share_target": {
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "application/epub+zip",
+            ".epub",
+            "application/pdf",
+            ".pdf",
+            "text/html",
+            ".html",
+            ".htm",
+            "application/xhtml+xml",
+            ".xhtml",
+            "multipart/related",
+            "message/rfc822",
+            ".mhtml",
+            ".mht",
+            "text/plain",
+            ".txt",
+            "text/markdown",
+            ".md"
+          ]
+        }
+      ]
+    }
+  }
 }
