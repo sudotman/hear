@@ -2515,6 +2515,22 @@ body.library-open .header-search {
   content: counter(step) ".";
 }
 
+.setup-manual {
+  font-size: 14px;
+}
+
+.setup-manual summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.setup-manual code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 kbd {
   padding: 1px 5px;
   border: 1px solid var(--line-strong);

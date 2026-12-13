@@ -173,6 +173,7 @@ const elements = {
   inbox: $("#inbox"),
   inboxList: $("#inbox-list"),
   inboxNote: $("#inbox-note"),
+  pasteShare: $("#paste-share"),
 };
 
 const synth = window.speechSynthesis;
@@ -1133,7 +1134,9 @@ async function importDocument(file, options = {}) {
   if (!file) return;
   try {
     if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") return await importPdf(file, options);
-    return await importEpub(file, options);
+    if (/\.epub$/i.test(file.name) || file.type === "application/epub+zip") return await importEpub(file, options);
+    // Saved web pages and text go through the share inbox.
+    return await (await shareInbox()).importFile(file);
   } finally {
     elements.documentInput.value = "";
   }
@@ -3759,12 +3762,26 @@ window.addEventListener("popstate", (event) => {
 });
 
 // Links, text and files shared to Hear (sw.js) or saved while offline.
+// `#hear=` comes from the iPhone "Send to Hear" shortcut; the fragment never
+// reaches a server.
 const sharedId = new URLSearchParams(location.search).get("shared");
-if (sharedId) {
+const SHARE_HASH = /^#(?:hear|share|url|title|html|text)=/;
+const sharedHash = SHARE_HASH.test(location.hash) ? location.hash : "";
+if (sharedId || sharedHash) {
   history.replaceState(libraryRouteState(), "", location.pathname);
   if (sharedId === "failed") showToast("Hear couldn’t receive that share. Try sharing it again.");
 }
-resolveCurrentRoute({ historyMode: "replace" }).finally(() => {
-  shareInbox().then((inbox) => inbox.processPending({ openId: sharedId || "" }));
+resolveCurrentRoute({ historyMode: "replace" }).finally(async () => {
+  const inbox = await shareInbox();
+  if (sharedHash) await inbox.receiveHash(sharedHash);
+  inbox.processPending({ openId: sharedId || "" });
+});
+elements.pasteShare.addEventListener("click", () => shareInbox().then((inbox) => inbox.paste()));
+// A share arriving while Hear is already open in that tab.
+window.addEventListener("hashchange", () => {
+  const hash = location.hash;
+  if (!SHARE_HASH.test(hash)) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  shareInbox().then((inbox) => inbox.receiveHash(hash));
 });
 registerHearServiceWorker(() => showToast("A Hear update is ready for your next visit."));

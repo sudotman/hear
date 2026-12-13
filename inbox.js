@@ -2,6 +2,16 @@
 // sheet (Web Share Target, received by sw.js) or opened while offline. Items
 // wait here, on this device only, until Hear can turn them into a work.
 // Loaded lazily so it stays out of the initial bundle.
+//
+// iPhone and iPad have no Web Share Target, so the "Send to Hear" Apple
+// Shortcut (public/send-to-hear.shortcut) pulls the article out of the page
+// with Safari Reader, on the phone, and hands it over in the URL fragment
+// (never sent to a server). `#hear=`: base64 of a zip holding one JSON file
+// { title, url, html, text }, or that JSON as plain or URL-encoded text.
+// `#url=…&title=…&html=…` (URL-encoded) is the hand-built shortcut from the
+// setup sheet. The Paste button reads the same formats, or a link or text.
+
+import { unzipSync } from "fflate";
 
 // Shared with public/sw.js: database `hear-inbox`, store `items`, keyPath `id`.
 const INBOX_DB = "hear-inbox";
@@ -54,16 +64,88 @@ export function deleteInboxItem(id) {
   return inboxTransaction("readwrite", (store) => store.delete(id));
 }
 
-export function newInboxItem({ title = "", text = "", url = "", files = [] } = {}) {
+export function newInboxItem({ title = "", text = "", url = "", html = "", files = [] } = {}) {
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     createdAt: Date.now(),
     title: String(title).trim(),
     text: String(text).trim(),
     url: String(url).trim(),
+    html: String(html || ""),
     files,
     status: "new",
   };
+}
+
+function decodeComponent(value) {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, " "));
+  } catch {
+    return value;
+  }
+}
+
+// `#url=…&title=…&html=…`. The HTML is URL-encoded and comes last; the title
+// and link are split leniently, since a hand-built shortcut may not encode them.
+function decodeShareFields(raw) {
+  const value = String(raw || "").trim().replace(/^#/, "");
+  if (!/^(?:url|title|html|text)=/.test(value)) return null;
+  const result = { title: "", url: "", html: "", text: "" };
+  let rest = value;
+  for (const name of ["html", "text"]) {
+    const marker = rest.indexOf(`&${name}=`);
+    const start = rest.startsWith(`${name}=`) ? 0 : marker;
+    if (start < 0) continue;
+    result[name] = decodeComponent(rest.slice(start + name.length + (start === 0 ? 1 : 2)));
+    rest = rest.slice(0, Math.max(0, start));
+  }
+  const title = rest.lastIndexOf("&title=");
+  if (rest.startsWith("title=")) result.title = decodeComponent(rest.slice(6));
+  else if (title >= 0) {
+    result.title = decodeComponent(rest.slice(title + 7));
+    rest = rest.slice(0, title);
+  }
+  if (rest.startsWith("url=")) result.url = decodeComponent(rest.slice(4));
+  return result.title || result.url || result.html || result.text ? result : null;
+}
+
+// Reads a "Send to Hear" payload. Returns { title, url, html, text } or null.
+export function decodeSharePayload(raw) {
+  const fields = decodeShareFields(raw);
+  if (fields) return fields;
+  let value = String(raw || "").trim().replace(/^#?(?:hear|share)=/, "").replace(/^hear:/, "");
+  if (!value) return null;
+  if (/^%7B/i.test(value)) {
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      return null;
+    }
+  }
+  let json = value;
+  if (!value.startsWith("{")) {
+    let bytes;
+    try {
+      bytes = Uint8Array.from(atob(value.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+    } catch {
+      return null;
+    }
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      const entries = Object.entries(unzipSync(bytes)).filter(([name, data]) => !name.startsWith("__MACOSX") && data.length);
+      if (!entries.length) return null;
+      bytes = entries[0][1];
+    }
+    json = new TextDecoder().decode(bytes);
+  }
+  try {
+    const payload = JSON.parse(json);
+    if (!payload || typeof payload !== "object") return null;
+    const field = (name) => (typeof payload[name] === "string" ? payload[name] : "");
+    const result = { title: field("title"), url: field("url"), html: field("html"), text: field("text") };
+    return result.title || result.url || result.html || result.text ? result : null;
+  } catch {
+    return null;
+  }
 }
 
 function countWords(text) {
@@ -81,6 +163,7 @@ export function classifyShare(item) {
   const textFile = files.find((file) => /\.(?:txt|md)$/i.test(file.name || "") || /^text\/(?:plain|markdown)/.test(file.type || ""));
   if (textFile) return { kind: "text-file", file: textFile, extraFiles: files.length - 1 };
   if (files.length) return { kind: "unsupported", file: files[0] };
+  if (item.html && item.html.length > 200) return { kind: "page-html", html: item.html, url: item.url || "" };
 
   const text = String(item.text || "").trim();
   const url = String(item.url || "").trim() || (text.match(URL_PATTERN)?.[0] || "").replace(/[).,;:!?]+$/, "");
@@ -219,6 +302,10 @@ function itemLabel(item) {
   return share.topic || share.text?.slice(0, 80) || "Shared item";
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]);
+}
+
 // `app` is the slice of main.js the inbox needs:
 //   parseArticleInput, safeLanguage, getCachedWork, libraryEntries,
 //   activateWork, navigateToLibrary, hasWork()
@@ -230,7 +317,7 @@ function itemLabel(item) {
 //   showToast(message)
 //   elements: { inbox, inboxList, inboxNote }
 export function createInbox(app) {
-  let processing = false;
+  let running = Promise.resolve();
 
   function articleAddress(parsed) {
     return parsed.type === "web"
@@ -316,6 +403,24 @@ export function createInbox(app) {
     }
   }
 
+  // Safari Reader has already cleaned the article; the shortcut sends only its
+  // body. Give it a page to sit in for Hear's cleaner, and if that still finds
+  // no article, read its text as a passage rather than failing.
+  async function readerArticle(html, url, title) {
+    const page = `<!doctype html><html><head><title>${escapeHtml(title || "")}</title></head><body><article>${title ? `<h1>${escapeHtml(title)}</h1>` : ""}${html}</article></body></html>`;
+    try {
+      return await app.articleFromHtml(page, url);
+    } catch {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      doc.querySelectorAll("sup, script, style").forEach((element) => element.remove());
+      const text = [...doc.body.querySelectorAll("h1, h2, h3, p, li")].map((element) => element.textContent.trim()).filter(Boolean).join("\n\n")
+        || doc.body.textContent;
+      const work = textWork({ text, title, url });
+      if (!work.blocks.length) throw new Error("That article arrived empty. Try sharing it again.");
+      return work;
+    }
+  }
+
   async function fail(item, error) {
     await putInboxItem({ ...item, status: "failed", error: error?.message || "Hear couldn’t prepare this." }).catch(() => {});
   }
@@ -340,15 +445,17 @@ export function createInbox(app) {
       const work = await app.importDocument(share.file);
       return Boolean(work);
     }
-    if (share.kind === "page") {
-      const raw = await share.file.text();
-      const page = /\.mhtml?$|\.mht$/i.test(share.file.name || "") || /^MIME-Version:/im.test(raw.slice(0, 2_000))
-        ? decodeMhtml(raw)
-        : { html: raw, url: "" };
-      const url = page.url || item.url || savedPageUrl(page.html) || "";
-      const work = await app.articleFromHtml(page.html, url);
+    if (share.kind === "page" || share.kind === "page-html") {
+      const raw = share.kind === "page-html" ? share.html : await share.file.text();
+      const page = share.kind === "page-html"
+        ? { html: raw, url: share.url }
+        : /\.mhtml?$|\.mht$/i.test(share.file.name || "") || /^MIME-Version:/im.test(raw.slice(0, 2_000))
+          ? decodeMhtml(raw)
+          : { html: raw, url: "" };
+      const url = page.url || item.url || (share.kind === "page" ? savedPageUrl(page.html) : "") || "";
+      const work = share.kind === "page" ? await app.articleFromHtml(page.html, url) : await readerArticle(page.html, url, item.title);
       // Saved Wikipedia pages keep the site name in their <title>.
-      work.title = work.title.replace(/\s[-–—]\sWikipedia$/, "");
+      work.title = (item.title || work.title).replace(/\s[-–—]\sWikipedia$/, "");
       if (open) app.openWork(work);
       else app.rememberWork(work);
       return true;
@@ -382,9 +489,14 @@ export function createInbox(app) {
     }
   }
 
-  async function processPending({ openId = "" } = {}) {
-    if (processing) return;
-    processing = true;
+  // Runs one pass at a time; a share that arrives mid-pass waits its turn
+  // instead of being dropped.
+  function processPending(options) {
+    running = running.then(() => processPass(options), () => processPass(options));
+    return running;
+  }
+
+  async function processPass({ openId = "" } = {}) {
     try {
       const items = await listInbox().catch(() => []);
       const shared = items.find((item) => item.id === openId);
@@ -405,7 +517,6 @@ export function createInbox(app) {
         }
       }
     } finally {
-      processing = false;
       render();
     }
   }
@@ -415,8 +526,44 @@ export function createInbox(app) {
     render();
   }
 
+  // Stores a share first, so nothing is lost if preparing it fails, then
+  // opens it.
+  async function receive(fields) {
+    const item = newInboxItem(fields);
+    await putInboxItem(item);
+    await processPending({ openId: item.id });
+  }
+
+  // `#hear=…` from the Send to Hear shortcut.
+  async function receiveHash(hash) {
+    const payload = decodeSharePayload(hash);
+    if (payload) await receive(payload);
+    else app.showToast("Hear couldn’t read what the shortcut sent. Try sharing it again.");
+  }
+
+  // The Paste button: a shortcut payload, a link, or a passage of text.
+  async function paste() {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      app.showToast("Hear couldn’t read the clipboard. Allow pasting and try again.");
+      return;
+    }
+    if (!text.trim()) {
+      app.showToast("The clipboard is empty. Share an article to “Send to Hear” first.");
+      return;
+    }
+    await receive(decodeSharePayload(text) || { text });
+  }
+
+  // Saved web pages and text files picked with the Import button.
+  async function importFile(file) {
+    await receive({ files: [file] });
+  }
+
   window.addEventListener("online", () => processPending());
   window.addEventListener("offline", () => render());
 
-  return { processPending, queue, render, openOffline };
+  return { processPending, queue, render, openOffline, receiveHash, paste, importFile };
 }

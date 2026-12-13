@@ -107,6 +107,7 @@
               <div class="discovery-note">
                 <p id="discovery-hint" data-books="Searches Standard Ebooks and Project Gutenberg.">Searches Standard Ebooks and Project Gutenberg.</p>
                 <button type="button" class="text-link" id="setup-button" hidden>Set up the share shortcut</button>
+                <button type="button" class="text-link" id="paste-share">Paste a shared article</button>
               </div>
             </div>
 
@@ -264,7 +265,7 @@
 
     <p class="sr-only" id="player-announcement" role="status" aria-live="polite"></p>
 
-    <input id="document-input" type="file" accept=".epub,.pdf,application/epub+zip,application/pdf" hidden aria-hidden="true" tabindex="-1" />
+    <input id="document-input" type="file" accept=".epub,.pdf,.html,.htm,.mhtml,.mht,.txt,application/epub+zip,application/pdf,text/html,text/plain" hidden aria-hidden="true" tabindex="-1" />
 
     <dialog class="sheet" id="chapters-sheet" aria-labelledby="chapters-sheet-title">
       <header class="sheet-head">
@@ -439,11 +440,26 @@
       </header>
       <section class="sheet-section" aria-labelledby="apple-shortcut-title">
         <div class="section-head"><h3 id="apple-shortcut-title">iPhone &amp; iPad share sheet</h3></div>
-        <p class="section-lede">Send any public article straight to Hear from Safari or any app that shares links.</p>
-        <a class="button button-primary button-wide" href="https://www.icloud.com/shortcuts/c7bdc6f3b47c4c838c2bb808ff0731d7" target="_blank" rel="noreferrer">
-          Add to Apple Shortcuts <span aria-hidden="true">↗</span>
+        <p class="section-lede">Share any article from Safari to Hear, even offline: the shortcut pulls the article out on your phone and hands it to Hear, which saves it for listening.</p>
+        <a class="button button-primary button-wide" href="./send-to-hear.shortcut" download="Send to Hear.shortcut">
+          Add the “Send to Hear” shortcut <span aria-hidden="true">↓</span>
         </a>
-        <p class="field-hint">Then open an article and choose Share → “send to hear!”</p>
+        <ol class="setup-steps">
+          <li>Tap the button, open the download, and choose Add Shortcut.</li>
+          <li>In Safari, tap Share → Send to Hear. The first time, allow it to open hear.satyam.lol.</li>
+          <li>Keep Hear in Safari. When you add it to the Home Screen, turn off “Open as Web App”, so the shortcut and the icon share one library.</li>
+        </ol>
+        <p class="field-hint">Using Hear as a Home Screen web app instead? Copy a link or text, then tap “Paste a shared article” on Hear’s home page.</p>
+        <details class="setup-manual">
+          <summary>Build the shortcut yourself</summary>
+          <ol class="setup-steps">
+            <li>In Shortcuts, make a new shortcut and turn on Show in Share Sheet (Safari web pages and URLs).</li>
+            <li>Add Get Article using Safari Reader from Shortcut Input.</li>
+            <li>Add Make HTML from Rich Text from Article.</li>
+            <li>Add URL Encode for HTML from Rich Text.</li>
+            <li><span>Add Open URLs with <code>https://hear.satyam.lol/#url=</code>Shortcut Input<code>&amp;title=</code>Article Title<code>&amp;html=</code>URL Encoded Text.</span></li>
+          </ol>
+        </details>
       </section>
       <section class="sheet-section" aria-labelledby="bookmarklet-title">
         <div class="section-head"><h3 id="bookmarklet-title">Safari bookmarklet on Mac</h3></div>
