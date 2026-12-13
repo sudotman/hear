@@ -31,7 +31,13 @@ once hear is installed (add to home screen, or install from the address bar), it
 - **a saved web page** (`.html`, or chrome's `.mhtml` "download page" files) is cleaned for listening on the device, offline, with its original address kept.
 - **an epub or pdf** is imported locally, the same as the import button.
 
-`?url=` links (the iphone shortcut and the mac bookmarklet) behave the same way: offline, they open the saved copy or join the inbox. safari on iphone and ipad doesn't support the web share target api, so the share sheet route there is still the apple shortcut. shortcuts opens links in safari, which keeps its storage apart from the home-screen app.
+### iphone and ipad
+
+safari doesn't support the web share target api, so a website can't appear in the ios share sheet. hear ships an apple shortcut instead, **send to hear** (`public/send-to-hear.shortcut`, linked from "set up the share shortcut" on the articles tab). in safari, share → send to hear pulls the article out with safari reader on the phone, so it works offline, and opens `hear.satyam.lol/#hear=<article>`. the article travels in the url fragment, which never reaches a server, and hear saves it for listening. links shared from other apps are sent as links and wait in the inbox while offline.
+
+shortcuts opens links in safari, which keeps its storage apart from a home-screen web app. so keep hear in safari: on ios 26, turn off "open as web app" when adding it to the home screen. if you do use the web app, copy a link or text and tap "paste a shared article". the setup sheet also lists the steps to build the shortcut by hand, which sends `#url=…&title=…&html=…`.
+
+`python3 scripts/build-shortcut.py` rebuilds and signs the shortcut (macos, `shortcuts sign`). `?url=` links (the mac bookmarklet and older shortcuts) open the saved copy offline, or join the inbox.
 
 ## satyam's collection
 
