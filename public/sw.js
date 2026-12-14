@@ -81,7 +81,7 @@ self.addEventListener("fetch", (event) => {
     if (!url.pathname.startsWith(SCOPE.pathname)) return;
     const path = url.pathname.slice(SCOPE.pathname.length);
     // Only the app's own page is the app shell. Other navigations are files
-    // opened or downloaded directly (the manifest, send-to-hear.shortcut) and
+    // opened or downloaded directly (the manifest, the .shortcut files) and
     // must get the file itself: answering them with the shell made iOS save
     // index.html as the shortcut.
     if (request.mode === "navigate" && (path === "" || path === "index.html")) {

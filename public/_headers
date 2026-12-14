@@ -8,3 +8,7 @@
 /send-to-hear.shortcut
   Content-Type: application/octet-stream
   Content-Disposition: attachment; filename="Send to Hear.shortcut"
+
+/copy-for-hear.shortcut
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment; filename="Copy for Hear.shortcut"
