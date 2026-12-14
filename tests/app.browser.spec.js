@@ -287,6 +287,57 @@ test("offers a return to the current passage after scrolling away", async ({ pag
   })).toBe(true);
 });
 
+test("marks the sentence being read inside the speaking paragraph", async ({ page }) => {
+  await page.addInitScript(() => {
+    class TestUtterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const spoken = [];
+    const speech = {
+      paused: false,
+      cancel() {},
+      pause() { this.paused = true; },
+      resume() { this.paused = false; },
+      getVoices() { return []; },
+      speak(utterance) {
+        spoken.push(utterance);
+        setTimeout(() => utterance.onstart?.(), 0);
+      },
+      addEventListener() {},
+    };
+    window.finishUtterance = () => spoken.at(-1)?.onend?.();
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, value: TestUtterance });
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: speech });
+  });
+  await mockWikipedia(page);
+  await page.route("**/w/rest.php/v1/page/**/html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<section data-mw-section-id="0"><p>The first sentence opens. Dr. Watson speaks the second one. A third ends it.</p></section>`,
+  }));
+
+  const highlighted = () => page.evaluate(() => {
+    const ranges = [...(CSS.highlights.get("hear-sentence") || [])];
+    return ranges.map((range) => range.toString()).join("|");
+  });
+
+  await page.goto("/?lang=en&title=Test%20Work");
+  test.skip(!(await page.evaluate(() => typeof Highlight === "function" && "highlights" in CSS)), "No CSS Custom Highlight API");
+  await page.locator("#play-button").click();
+  await expect.poll(highlighted).toBe("");
+
+  await page.evaluate(() => window.finishUtterance());
+  await expect.poll(highlighted).toBe("The first sentence opens.");
+  await expect(page.locator("#article-copy .is-speaking")).toHaveCount(1);
+
+  await page.evaluate(() => window.finishUtterance());
+  await expect.poll(highlighted).toBe("Dr. Watson speaks the second one.");
+  await expect(page.locator("#article-copy p.is-speaking")).toHaveText(
+    "The first sentence opens. Dr. Watson speaks the second one. A third ends it.",
+  );
+});
+
 test("opens a Gutenberg book without requesting browser-blocked OPDS metadata", async ({ page }) => {
   const opdsRequests = [];
   page.on("request", (request) => {

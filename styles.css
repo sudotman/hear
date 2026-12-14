@@ -61,6 +61,7 @@
   --accent: #2c46d6;
   --accent-ink: #2237b3;
   --accent-wash: rgba(44, 70, 214, 0.07);
+  --sentence-wash: rgba(44, 70, 214, 0.1);
   --ink-hover: #33332f;
   --ink-body: #282724;
   --scrim: rgba(23, 23, 22, 0.38);
@@ -1604,6 +1605,19 @@ body.library-open .header-search {
   bottom: 0.15em;
 }
 
+/* The sentence being read, set by main.js through CSS.highlights. */
+::highlight(hear-sentence) {
+  background-color: var(--sentence-wash);
+  color: var(--ink);
+}
+
+@media (forced-colors: active) {
+  ::highlight(hear-sentence) {
+    background-color: Mark;
+    color: MarkText;
+  }
+}
+
 .reading-note p {
   padding-top: 12px;
   border-top: 1px solid var(--line-strong);
@@ -3135,6 +3149,7 @@ kbd {
   --accent: #8c9dff;
   --accent-ink: #a9b6ff;
   --accent-wash: rgba(140, 157, 255, 0.1);
+  --sentence-wash: rgba(140, 157, 255, 0.16);
   --danger: #ff8a7a;
   --danger-wash: rgba(255, 138, 122, 0.1);
   --scrim: rgba(0, 0, 0, 0.6);

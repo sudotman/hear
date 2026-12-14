@@ -37,7 +37,7 @@ import { Kitten2Wasm, KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backend
 import { clearTtsCache, createAudioCacheKey, deleteTtsDatabase, getCachedAudio, getTtsCacheStats, putCachedAudio, requestPersistentStorage } from "./tts-cache.js";
 import { clearAllModelCaches, deleteCacheEntry, getModelCacheEntries } from "./model-cache.js";
 import { coverProxyPath } from "./cover-policy.js";
-import { countWords, segmentNarrationSentences } from "./narration-text.js";
+import { countWords, locateSentence, segmentNarrationSentences } from "./narration-text.js";
 import { NeuralPlayer } from "./neural-player.js";
 import { createNeuralSegments } from "./neural-segments.js";
 import {
@@ -374,6 +374,9 @@ const state = {
   runId: 0,
   currentUtterance: null,
   activeBlockId: null,
+  activeChunk: null,
+  activeRange: null,
+  placePlayback: null,
   toastTimer: null,
   isSeeking: false,
   catalogSource: "all",
@@ -1722,6 +1725,7 @@ function createSpeechChunks(article) {
       continue;
     }
     // Respect explicit line breaks (verse/poetry) preserved by library.js — each line becomes its own chunk sequence
+    let textCursor = 0;
     const linePieces = block.text.includes("\n") ? block.text.split(/\n+/).map((part) => part.trim()).filter(Boolean) : [block.text];
     for (let pieceIndex = 0; pieceIndex < linePieces.length; pieceIndex += 1) {
       let piece = linePieces[pieceIndex];
@@ -1733,7 +1737,13 @@ function createSpeechChunks(article) {
       const sentences = segmentNarrationSentences(piece, article.lang);
       for (let s = 0; s < sentences.length; s += 1) {
         const isFirstSentenceOfPiece = s === 0;
-        addChunk(sentences[s], block, isLineBreakPiece && isFirstSentenceOfPiece ? { lineBreak: true } : {});
+        // Where this sentence is on the page, for the sentence highlight.
+        const range = locateSentence(block.text, sentences[s], textCursor);
+        if (range) textCursor = range.end;
+        addChunk(sentences[s], block, {
+          ...(isLineBreakPiece && isFirstSentenceOfPiece ? { lineBreak: true } : {}),
+          ...(range ? { textStart: range.start, textEnd: range.end } : {}),
+        });
       }
     }
   }
@@ -2970,14 +2980,73 @@ function skipSeconds(seconds) {
   seekToIndex(chunkIndexForWord(target), true, target);
 }
 
+// The sentence being read is marked with the CSS Custom Highlight API, so the
+// reader's markup stays one text node per paragraph. Without it, the
+// paragraph marker alone shows the place.
+const sentenceHighlight = typeof Highlight === "function" && globalThis.CSS?.highlights ? new Highlight() : null;
+if (sentenceHighlight) CSS.highlights.set("hear-sentence", sentenceHighlight);
+
+function sentenceRange(chunk, block) {
+  const text = block?.firstChild;
+  if (!sentenceHighlight || !Number.isInteger(chunk.textStart) || text?.nodeType !== Node.TEXT_NODE) return null;
+  if (chunk.textEnd > text.length) return null;
+  const range = document.createRange();
+  range.setStart(text, chunk.textStart);
+  range.setEnd(text, chunk.textEnd);
+  return range;
+}
+
+function clearSentenceHighlight() {
+  sentenceHighlight?.clear();
+  state.activeChunk = null;
+  state.activeRange = null;
+  state.placePlayback = null;
+}
+
+// The area between the header and the player where the current place counts as visible.
+function readingArea() {
+  const headerBottom = Math.max(0, elements.siteHeader?.getBoundingClientRect().bottom || 0);
+  const playerTop = elements.player.hidden ? window.innerHeight : elements.player.getBoundingClientRect().top;
+  return { top: headerBottom + 12, bottom: Math.min(window.innerHeight, playerTop) - 12 };
+}
+
+function isOnScreen(rect, area = readingArea()) {
+  return rect.bottom > area.top && rect.top < area.bottom;
+}
+
+function currentPlace() {
+  return state.activeRange || (state.activeBlockId ? document.getElementById(state.activeBlockId) : null);
+}
+
+function centerOnScreen(target) {
+  const rect = target.getBoundingClientRect();
+  const area = readingArea();
+  // A sentence or paragraph taller than the reading area keeps its start in view.
+  const offset = rect.height > area.bottom - area.top
+    ? rect.top - area.top - 24
+    : rect.top + rect.height / 2 - (area.top + area.bottom) / 2;
+  window.scrollBy({ top: offset, behavior: "smooth" });
+}
+
 function updateActiveBlock(chunk) {
   if (!chunk) return;
   if (state.playback !== "buffering" && state.playback !== "error") setPlayerStatus();
 
-  if (chunk.blockId && chunk.blockId !== state.activeBlockId) {
+  const blockChanged = Boolean(chunk.blockId && chunk.blockId !== state.activeBlockId);
+  // Pressing play brings the current place into view, as a new paragraph does.
+  const started = state.playback === "playing" && state.placePlayback !== "playing";
+  state.placePlayback = state.playback;
+  if (chunk === state.activeChunk && !blockChanged && !started) {
+    queueJumpToCurrentVisibility();
+    return;
+  }
+  // Whether the listener was looking at the previous place, before it moves.
+  const previous = currentPlace();
+  const wasFollowing = previous ? isOnScreen(previous.getBoundingClientRect()) : false;
+
+  if (blockChanged) {
     if (state.activeBlockId) document.getElementById(state.activeBlockId)?.classList.remove("is-speaking");
-    const block = document.getElementById(chunk.blockId);
-    block?.classList.add("is-speaking");
+    document.getElementById(chunk.blockId)?.classList.add("is-speaking");
     state.activeBlockId = chunk.blockId;
 
     $$("a", elements.outlineNav).forEach((link) => {
@@ -2986,33 +3055,35 @@ function updateActiveBlock(chunk) {
     $$("button", elements.chapterList).forEach((button) => {
       button.classList.toggle("active", button.dataset.sectionId === chunk.sectionId);
     });
+  }
 
-    if (state.follow && block && state.playback === "playing") {
-      const rect = block.getBoundingClientRect();
-      const safeBottom = window.innerHeight - 150;
-      if (rect.top < 100 || rect.bottom > safeBottom) {
-        block.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    }
+  const block = chunk.blockId ? document.getElementById(chunk.blockId) : null;
+  const range = chunk.kind ? null : sentenceRange(chunk, block);
+  sentenceHighlight?.clear();
+  if (range) sentenceHighlight.add(range);
+  state.activeChunk = chunk;
+  state.activeRange = range;
+
+  // Follow by sentence, scrolling only when it leaves the reading area. Within
+  // a paragraph, only if the listener was following along: someone who has
+  // scrolled away to read elsewhere is brought back at the next paragraph, as before.
+  const target = range || block;
+  if (state.follow && target && state.playback === "playing" && (blockChanged || started || wasFollowing)) {
+    const rect = target.getBoundingClientRect();
+    if (rect.top < 100 || rect.bottom > window.innerHeight - 150) centerOnScreen(target);
   }
   queueJumpToCurrentVisibility();
 }
 
 function updateJumpToCurrentVisibility() {
   state.jumpVisibilityFrame = null;
-  const block = state.activeBlockId ? document.getElementById(state.activeBlockId) : null;
+  const place = currentPlace();
   const hasCurrentPassage = state.playback === "playing" || state.playback === "paused";
-  if (!block || !hasCurrentPassage || elements.reader.hidden || state.jumpReturnTimer) {
+  if (!place || !hasCurrentPassage || elements.reader.hidden || state.jumpReturnTimer) {
     elements.jumpToCurrent.hidden = true;
     return;
   }
-
-  const blockRect = block.getBoundingClientRect();
-  const headerBottom = Math.max(0, elements.siteHeader?.getBoundingClientRect().bottom || 0);
-  const playerTop = elements.player.hidden ? window.innerHeight : elements.player.getBoundingClientRect().top;
-  const visibleTop = headerBottom + 12;
-  const visibleBottom = Math.min(window.innerHeight, playerTop) - 12;
-  elements.jumpToCurrent.hidden = blockRect.bottom > visibleTop && blockRect.top < visibleBottom;
+  elements.jumpToCurrent.hidden = isOnScreen(place.getBoundingClientRect());
 }
 
 function queueJumpToCurrentVisibility() {
@@ -3021,15 +3092,15 @@ function queueJumpToCurrentVisibility() {
 }
 
 function jumpToCurrentPassage() {
-  const block = state.activeBlockId ? document.getElementById(state.activeBlockId) : null;
-  if (!block) return;
+  const place = currentPlace();
+  if (!place) return;
   elements.jumpToCurrent.hidden = true;
   window.clearTimeout(state.jumpReturnTimer);
   state.jumpReturnTimer = window.setTimeout(() => {
     state.jumpReturnTimer = null;
     queueJumpToCurrentVisibility();
   }, 700);
-  block.scrollIntoView({ behavior: "smooth", block: "center" });
+  centerOnScreen(place);
   announcePlayerStatus("Returned to the current passage.", { force: true });
 }
 
@@ -3207,6 +3278,7 @@ function activateWork(work, { historyMode = "push" } = {}) {
   state.currentIndex = 0;
   state.boundaryWords = 0;
   state.activeBlockId = null;
+  clearSentenceHighlight();
   elements.jumpToCurrent.hidden = true;
   renderArticle(work);
   loadVoices();
