@@ -95,6 +95,10 @@ async function initialize(config = backend) {
       const { KittenRuntime } = await import("./kitten-runtime.js");
       runtime = new KittenRuntime({ onProgress: postProgress, model: backend.model, dtype: backend.dtype });
       await runtime.load();
+    } else if (backend.id === "kitten2-wasm") {
+      const { Kitten2Runtime } = await import("./kitten2-runtime.js");
+      runtime = new Kitten2Runtime({ onProgress: postProgress, model: backend.model, weights: backend.dtype });
+      await runtime.load();
     } else if (backend.id === "kokoro-wasm") {
       // Plain WASM build: transformers.js' JSEP build is unstable on iOS 26.
       const { KokoroRuntime } = await import("./kokoro-runtime.js");
@@ -150,7 +154,7 @@ async function generate(job) {
     const model = await initialize();
     let audio;
     let sampleRate;
-    if (backend.id === "kitten-wasm" || backend.id === "kokoro-wasm") {
+    if (backend.id === "kitten-wasm" || backend.id === "kokoro-wasm" || backend.id === "kitten2-wasm") {
       const output = await model.generate(job.text, { voice: job.voice, speed: job.speed, onStage: postStage });
       audio = output.audio;
       sampleRate = output.samplingRate;

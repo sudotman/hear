@@ -1,4 +1,4 @@
-export const MODEL_CACHE_NAMES = ["kitten-cache", "transformers-cache", "kokoro-voices"];
+export const MODEL_CACHE_NAMES = ["kitten-cache", "kitten2-cache", "transformers-cache", "kokoro-voices"];
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "—";
@@ -15,6 +15,12 @@ function deriveLabel(cacheName, url) {
     if (cacheName === "kokoro-voices") {
       const name = path.split("/").pop()?.replace(".bin", "") || "voice";
       return `Kitten/Kokoro voice · ${name}`;
+    }
+    if (cacheName === "kitten2-cache") {
+      if (path.endsWith(".npz")) return "Kitten 2 voices";
+      if (path.endsWith(".onnx")) return `Kitten 2 model · ${path.split("/").pop()}`;
+      if (path.endsWith("cmu_misaki_us.json")) return "Kitten 2 pronunciation dictionary";
+      return `Kitten 2 · ${path.split("/").pop() || url}`;
     }
     if (url.includes("KittenTTS") || url.includes("kitten") || cacheName === "kitten-cache") {
       if (path.endsWith(".npz") || path.includes("voices")) return "Kitten voices.npz";
@@ -88,7 +94,7 @@ export async function getModelCacheEntries() {
   }
   // Sort: Kitten first, then Kokoro, then by size desc
   entries.sort((a, b) => {
-    const order = { "kitten-cache": 0, "transformers-cache": 1, "kokoro-voices": 2 };
+    const order = { "kitten2-cache": 0, "kitten-cache": 1, "transformers-cache": 2, "kokoro-voices": 3 };
     const oa = order[a.cacheName] ?? 99;
     const ob = order[b.cacheName] ?? 99;
     if (oa !== ob) return oa - ob;

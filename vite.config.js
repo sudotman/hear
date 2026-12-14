@@ -166,7 +166,7 @@ function localRecoveryProxy() {
 // WASM, espeak-ng, transformers.js) is left out of the precache: it is cached
 // the first time a natural voice is chosen, so system-voice listeners never
 // download it.
-const NEURAL_RUNTIME_ASSET = /(?:tts-worker|kitten-runtime|kokoro|phonemizer|model-fetch|ort-wasm|transformers|onnx)/i;
+const NEURAL_RUNTIME_ASSET = /(?:tts-worker|kitten-runtime|kitten2-runtime|kokoro|phonemizer|model-fetch|ort-wasm|transformers|onnx)/i;
 
 function hearServiceWorkerManifest() {
   let outDir = "dist";
@@ -182,7 +182,7 @@ function hearServiceWorkerManifest() {
       ));
       const files = walk(outDir)
         .map((file) => relative(outDir, file).split(sep).join("/"))
-        .filter((file) => !file.startsWith("webgpu-test/") && !/^assets\/webgpu-?test/i.test(file))
+        .filter((file) => !/^(?:webgpu-test|tts-lab)\//.test(file) && !/^assets\/(?:webgpu-?test|tts-?lab)/i.test(file))
         .filter((file) => !["sw.js", "_headers", "_routes.json"].includes(file) && !/\.(?:map|shortcut)$/.test(file))
         .sort();
       const hash = createHash("sha256");
@@ -268,6 +268,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         webgpuTest: resolve(import.meta.dirname, "webgpu-test/index.html"),
+        ttsLab: resolve(import.meta.dirname, "tts-lab/index.html"),
       },
     },
   },

@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { Kitten2Runtime } from "../kitten2-runtime.js";
+
+function runtime(phonemizer = "v1") {
+  const kitten = new Kitten2Runtime({ model: "KittenML/kitten-tts-2-nano" });
+  kitten.config = { phonemizer, voices: { en: [] } };
+  kitten.lexicon = { ada: "ˈAdə", lovelace: "lˈʌvlˌAs", was: "wʌz", a: "ə", the: "ðə", engine: "ˈɛnʤᵊn", cat: "kˈæt" };
+  kitten.vocab = new Map([..."ˈAdəlʌvsˌwzðɛnʤᵊ ,.!?kæt"].map((symbol, index) => [symbol, index + 11]));
+  return kitten;
+}
+
+describe("Kitten TTS 2 frontend", () => {
+  it("spells known words from the lexicon and keeps punctuation attached", async () => {
+    expect(await runtime().phonemes("Ada Lovelace was a cat.")).toBe("ˈAdə lˈʌvlˌAs wʌz ə kˈæt.");
+  });
+
+  it("adds misaki's possessive ending", async () => {
+    expect(await runtime().phonemes("The cat's engine!")).toBe("ðə kˈæts ˈɛnʤᵊn!");
+  });
+
+  it("sends unknown words to espeak and maps them onto misaki letters", async () => {
+    const spoken = await runtime().phonemes("Babbage joined.");
+    expect(spoken).toMatch(/ʤ/);
+    expect(spoken).not.toMatch(/dʒ|ɔɪ|ɾ|ː/);
+    expect(spoken.endsWith(".")).toBe(true);
+  });
+});

@@ -13,6 +13,7 @@ import {
   KITTEN_DTYPES,
   KITTEN_DEFAULT_MODEL,
   KITTEN_MODELS,
+  KITTEN2_VOICES,
   KITTEN_VOICES,
   KOKORO_DTYPES,
   KOKORO_MODEL,
@@ -22,13 +23,17 @@ import {
   defaultKokoroDtype,
   formatMegabytes,
   getModelDownloadDetails,
+  isKitten2,
+  kittenDefaultVoice,
+  kittenDtypeFor,
+  kittenVoicesFor,
 } from "./app-config.js";
 import { collectionCatalogUrl, isCollectionAssetUrl } from "./collection-config.js";
 import { parseEpubInWorker } from "./epub-client.js";
 import { fetchWithTimeout, isAbortError } from "./fetch-utils.js";
 import { libraryRouteState, routeForWork, routeStateForWork } from "./route-utils.js";
 import { registerHearServiceWorker } from "./pwa.js";
-import { KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backends.js";
+import { Kitten2Wasm, KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backends.js";
 import { clearTtsCache, createAudioCacheKey, deleteTtsDatabase, getCachedAudio, getTtsCacheStats, putCachedAudio, requestPersistentStorage } from "./tts-cache.js";
 import { clearAllModelCaches, deleteCacheEntry, getModelCacheEntries } from "./model-cache.js";
 import { coverProxyPath } from "./cover-policy.js";
@@ -134,6 +139,7 @@ const elements = {
   engineDescription: $("#engine-description"),
   kittenVoiceSelect: $("#kitten-voice-select"),
   kittenVoiceRow: $("#kitten-voice-row"),
+  kittenVoiceTraits: $("#kitten-voice-traits"),
   activeModelLabel: $("#active-model-label"),
   clearAudioCache: $("#clear-audio-cache"),
   clearAllData: $("#clear-all-data"),
@@ -317,12 +323,20 @@ if (rawKittenModel && rawKittenModel !== initialKittenModel) {
 }
 const rawKittenDtype = localStorage.getItem(`${STORAGE_PREFIX}kitten-dtype`);
 // Migration: older installs may have stored fp16/q8/q4 which Kitten Nano 0.8 does not ship
-if (rawKittenDtype && !KITTEN_DTYPES.includes(rawKittenDtype)) {
+if (rawKittenDtype && !KITTEN_DTYPES.includes(rawKittenDtype) && rawKittenDtype !== "int8") {
   localStorage.setItem(`${STORAGE_PREFIX}kitten-dtype`, "fp32");
 }
-const initialKittenDtype = KITTEN_DTYPES.includes(rawKittenDtype) ? rawKittenDtype : "fp32";
-const rawKittenVoice = localStorage.getItem(`${STORAGE_PREFIX}kitten-voice`);
-const initialKittenVoice = KITTEN_VOICES.includes(rawKittenVoice) ? rawKittenVoice : "Bella";
+// Each Kitten generation has its own weights format and voices.
+const initialKittenDtype = kittenDtypeFor(initialKittenModel);
+// Kitten 0.8 and Kitten 2 have different voices: remember one of each.
+function kittenVoiceKey(model) {
+  return `${STORAGE_PREFIX}${isKitten2(model) ? "kitten2-voice" : "kitten-voice"}`;
+}
+function storedKittenVoice(model) {
+  const stored = localStorage.getItem(kittenVoiceKey(model));
+  return kittenVoicesFor(model).includes(stored) ? stored : kittenDefaultVoice(model);
+}
+const initialKittenVoice = storedKittenVoice(initialKittenModel);
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const IS_SAFARI = /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
 function supportsWebGPU() {
@@ -1888,7 +1902,7 @@ function selectedModelChoiceId() {
 async function refreshSavedModels() {
   const saved = new Set();
   if (typeof caches !== "undefined") {
-    for (const name of ["kitten-cache", "transformers-cache"]) {
+    for (const name of ["kitten-cache", "kitten2-cache", "transformers-cache"]) {
       try {
         const cache = await caches.open(name);
         for (const request of await cache.keys()) {
@@ -1974,12 +1988,29 @@ function runtimeLabel(choice) {
 function activeModelLabel(choice) {
   if (choice.engine === "system") return "System voice · instant · no download";
   let label;
-  if (state.activeBackendId === "kitten-wasm") label = `${state.kittenModel} · ${state.kittenDtype} · WASM`;
+  if (state.activeBackendId === "kitten-wasm" || state.activeBackendId === "kitten2-wasm") label = `${state.kittenModel} · ${state.kittenDtype} · WASM`;
   else if (state.activeBackendId === "kokoro-webgpu") label = `${KOKORO_MODEL} · fp32 · WebGPU`;
   else if (state.activeBackendId === "kokoro-wasm") {
     label = `${KOKORO_MODEL} · ${state.kokoroDtype} · WASM${state.kokoroDevice === "webgpu" ? " (WebGPU unavailable)" : ""}`;
   } else label = `${choice.repository} · ${runtimeLabel(choice)}`;
   return `${label} · ${state.neuralReady && state.activeBackendId ? "loaded" : "loads when you press play"}`;
+}
+
+// The voice list follows the Kitten generation: 0.8's eight voices or
+// Kitten 2's ten described ones.
+function renderKittenVoices() {
+  const select = elements.kittenVoiceSelect;
+  const family = isKitten2(state.kittenModel) ? "2" : "0.8";
+  if (select.dataset.family !== family) {
+    select.dataset.family = family;
+    const options = family === "2"
+      ? Object.entries(KITTEN2_VOICES).map(([name, description]) => [name, `${name} · ${description.toLowerCase()}`])
+      : KITTEN_VOICES.map((name, index) => [name, `${name} · ${index % 2 ? "male" : "female"}`]);
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  }
+  elements.kittenVoiceTraits.textContent = family === "2"
+    ? `${KITTEN2_VOICES[state.kittenVoice] || ""}. Kitten 2 has ten English voices.`
+    : "Kitten includes eight voices.";
 }
 
 function updateEngineUI() {
@@ -2024,6 +2055,7 @@ function updateEngineUI() {
   elements.naturalVoiceRow.hidden = !kokoro;
   elements.kittenVoiceRow.hidden = !kitten;
   elements.systemVoiceRow.hidden = isNeural;
+  renderKittenVoices();
   elements.kittenVoiceSelect.value = state.kittenVoice;
   elements.naturalVoiceSelect.value = state.neuralVoice;
   elements.voiceTraits.textContent = NATURAL_VOICES[state.neuralVoice]?.note || NATURAL_VOICES.af_heart.note;
@@ -2417,7 +2449,9 @@ async function probeKokoroWebGpu() {
 
 async function createSelectedBackend() {
   if (state.backendPreference === "kitten") {
-    return new KittenWasm(ttsCallbacks(), { model: state.kittenModel, dtype: state.kittenDtype });
+    return isKitten2(state.kittenModel)
+      ? new Kitten2Wasm(ttsCallbacks(), { model: state.kittenModel, dtype: state.kittenDtype, voice: state.kittenVoice })
+      : new KittenWasm(ttsCallbacks(), { model: state.kittenModel, dtype: state.kittenDtype });
   }
   if (state.backendPreference === "kokoro") {
     const opts = { dtype: state.kokoroDtype, voice: state.neuralVoice };
@@ -2511,12 +2545,12 @@ function selectedNeuralCacheConfig() {
   if (state.ttsBackend) {
     return {
       identity: state.ttsBackend.cacheIdentity,
-      voice: state.ttsBackend.id === "kitten-wasm" ? state.kittenVoice : state.neuralVoice,
+      voice: state.ttsBackend.id.startsWith("kitten") ? state.kittenVoice : state.neuralVoice,
     };
   }
   if (state.backendPreference === "kitten") {
     return {
-      identity: { model: `${state.kittenModel}@0.8`, dtype: state.kittenDtype },
+      identity: { model: `${state.kittenModel}@${isKitten2(state.kittenModel) ? "2.0" : "0.8"}`, dtype: state.kittenDtype },
       voice: state.kittenVoice,
     };
   }
@@ -3360,6 +3394,7 @@ async function selectModelChoice(choiceId) {
   if (choice.backend === "kitten") {
     state.kittenModel = choice.model;
     state.kittenDtype = choice.dtype;
+    state.kittenVoice = storedKittenVoice(choice.model);
     localStorage.setItem(`${STORAGE_PREFIX}kitten-model`, choice.model);
     localStorage.setItem(`${STORAGE_PREFIX}kitten-dtype`, choice.dtype);
   } else if (choice.backend === "kokoro") {
@@ -3529,9 +3564,9 @@ elements.naturalVoiceSelect.addEventListener("change", () => {
 if (elements.kittenVoiceSelect) {
   elements.kittenVoiceSelect.addEventListener("change", () => {
     const next = elements.kittenVoiceSelect.value;
-    if (!KITTEN_VOICES.includes(next) || next === state.kittenVoice) return;
+    if (!kittenVoicesFor(state.kittenModel).includes(next) || next === state.kittenVoice) return;
     state.kittenVoice = next;
-    localStorage.setItem(`${STORAGE_PREFIX}kitten-voice`, next);
+    localStorage.setItem(kittenVoiceKey(state.kittenModel), next);
     neuralPlayer.invalidate();
     updateEngineUI();
   });
