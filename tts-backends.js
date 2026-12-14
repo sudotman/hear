@@ -1,4 +1,4 @@
-import { KITTEN_DEFAULT_MODEL, KITTEN_DTYPES, KITTEN_MODELS, KOKORO_DTYPES, KOKORO_MODEL } from "./app-config.js";
+import { KITTEN_08_NANO_MODEL, KITTEN_DTYPES, KITTEN_MODELS, KOKORO_DTYPES, KOKORO_MODEL } from "./app-config.js";
 
 const WORKER_INIT_TIMEOUT_MS = 180_000;
 const GENERATION_TIMEOUT_MS = 120_000;
@@ -201,7 +201,7 @@ export class KokoroWasm extends WorkerTtsBackend {
 export class KittenWasm extends WorkerTtsBackend {
   constructor(callbacks, opts = {}) {
     const dtype = KITTEN_DTYPE_OPTIONS.includes(opts.dtype) ? opts.dtype : "fp32";
-    const model = KITTEN_MODEL_OPTIONS.includes(opts.model) ? opts.model : KITTEN_DEFAULT_MODEL;
+    const model = KITTEN_MODEL_OPTIONS.includes(opts.model) && !opts.model.startsWith("KittenML/kitten-tts-2-") ? opts.model : KITTEN_08_NANO_MODEL;
     const short = model.split("/").pop();
     super({
       id: "kitten-wasm",
@@ -215,7 +215,7 @@ export class KittenWasm extends WorkerTtsBackend {
   }
 }
 
-// Prototype: Kitten TTS 2 (KittenML, Apache-2.0), English. Nano and Pico are
+// Kitten TTS 2 (KittenML, Apache-2.0), English. Nano and Pico are
 // one model per language; Mini is one multilingual model. `dtype` is the ONNX
 // weight format, int8 (default) or int4.
 export const KITTEN2_MODEL_OPTIONS = ["KittenML/kitten-tts-2-nano", "KittenML/kitten-tts-2-mini", "KittenML/kitten-tts-2-pico"];
@@ -231,7 +231,7 @@ export class Kitten2Wasm extends WorkerTtsBackend {
       version: "2.0",
       device: "wasm",
       dtype,
-      defaultVoice: opts.voice || "Eleanor",
+      defaultVoice: opts.voice || "Edith",
     }, callbacks);
   }
 }

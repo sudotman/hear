@@ -1,12 +1,12 @@
 import { Kitten2Wasm, KittenWasm, KokoroWasm } from "../tts-backends.js";
-import { KITTEN_DEFAULT_MODEL, KITTEN_VOICES, KOKORO_MODEL } from "../app-config.js";
+import { KITTEN_08_NANO_MODEL, KITTEN_VOICES, KOKORO_MODEL } from "../app-config.js";
 import { buildStitchedWav } from "../neural-audio.js";
 
 const KITTEN2_VOICES = ["Eleanor", "Martha", "Serena", "Iris", "Grace", "Edith", "Otis", "Vincent", "Max", "Danny"];
 const KOKORO_VOICES = ["af_heart", "af_bella", "bf_emma", "bm_fable", "am_michael"];
 
 const ENGINES = [
-  { id: "kitten-nano", label: "Kitten Nano 0.8 (15M)", make: (cb) => new KittenWasm(cb, { model: KITTEN_DEFAULT_MODEL }), voices: KITTEN_VOICES },
+  { id: "kitten-nano", label: "Kitten Nano 0.8 (15M)", make: (cb) => new KittenWasm(cb, { model: KITTEN_08_NANO_MODEL }), voices: KITTEN_VOICES },
   { id: "kitten-mini", label: "Kitten Mini 0.8 (80M)", make: (cb) => new KittenWasm(cb, { model: "KittenML/kitten-tts-mini-0.8" }), voices: KITTEN_VOICES },
   { id: "kitten2-nano", label: "Kitten TTS 2 Nano int8 (17M)", make: (cb) => new Kitten2Wasm(cb, { model: "KittenML/kitten-tts-2-nano" }), voices: KITTEN2_VOICES },
   { id: "kitten2-nano-int4", label: "Kitten TTS 2 Nano int4", make: (cb) => new Kitten2Wasm(cb, { model: "KittenML/kitten-tts-2-nano", dtype: "int4" }), voices: KITTEN2_VOICES },
