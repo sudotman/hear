@@ -3198,6 +3198,7 @@ async function loadArticle(rawInput, {
   originalSourceUrl = "",
   provenanceLabel = "",
   queueOffline = true,
+  viaShortcut = false,
 } = {}) {
   let parsed;
   try {
@@ -3209,7 +3210,7 @@ async function loadArticle(rawInput, {
 
   // Offline: open the copy already on this device, or keep the link in the
   // inbox until there's a connection.
-  const openOffline = async () => (await shareInbox()).openOffline(rawInput, { historyMode, queue: queueOffline });
+  const openOffline = async () => (await shareInbox()).openOffline(rawInput, { historyMode, queue: queueOffline, viaShortcut });
   if (!navigator.onLine) return openOffline();
 
   if (!elements.startView.hidden) {
@@ -3708,10 +3709,14 @@ async function resolveCurrentRoute({ historyMode = "none", routeState = history.
   );
   const source = params.get("source");
   const book = params.get("book");
+  // The Send to Hear shortcut opens ?via=shortcut&url=… and copies the whole
+  // article, for Paste, in case Hear is offline or there was no link.
+  const viaShortcut = params.get("via") === "shortcut";
   if (input) {
-    await loadArticle(input, { historyMode });
+    await loadArticle(input, { historyMode, viaShortcut });
     return;
   }
+  if (viaShortcut) showToast("Tap “Paste a shared article” to open what you shared.");
   if (source === "standard" && book) {
     const cached = await getCachedWork(`standard:${book}`).catch(() => null);
     if (cached) activateWork(cached, { historyMode });

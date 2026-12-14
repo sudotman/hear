@@ -342,7 +342,7 @@ export function createInbox(app) {
 
   // Opening an article with no connection: the copy on this device, or a
   // place in the inbox until Hear is back online.
-  async function openOffline(rawInput, { historyMode = "push", queue: keep = true } = {}) {
+  async function openOffline(rawInput, { historyMode = "push", queue: keep = true, viaShortcut = false } = {}) {
     const cached = await findCachedArticle(rawInput).catch(() => null);
     if (cached) {
       app.activateWork(cached, { historyMode });
@@ -351,7 +351,10 @@ export function createInbox(app) {
     if (keep) {
       const parsed = app.parseArticleInput(rawInput);
       await queue({ url: articleAddress(parsed), title: parsed.type === "web" ? "" : parsed.title });
-      app.showToast("You’re offline. Hear saved this to your inbox and will prepare it when you’re back online.");
+      app.showToast(viaShortcut
+        // The shortcut also copied the whole article.
+        ? "You’re offline. Tap “Paste a shared article” to listen now. Hear will also save it from the web when you’re back online."
+        : "You’re offline. Hear saved this to your inbox and will prepare it when you’re back online.");
       if (!app.hasWork()) app.navigateToLibrary({ historyMode: "replace", scrollTop: false });
     } else {
       app.showToast("You’re offline, and this hasn’t been saved on this device yet.");
@@ -554,7 +557,31 @@ export function createInbox(app) {
       app.showToast("The clipboard is empty. Share an article to “Send to Hear” first.");
       return;
     }
-    await receive(decodeSharePayload(text) || { text });
+    const payload = decodeSharePayload(text);
+    // The shortcut opened this article's link as well: once the pasted copy
+    // is in, the link no longer needs to wait in the inbox.
+    if (payload?.url) await dropQueuedLink(payload.url);
+    // Raw HTML is what a hand-built shortcut copies (Make HTML from Rich Text).
+    await receive(payload || (/<\/(?:p|h[1-6]|li|div|article)>/i.test(text) ? { html: text } : { text }));
+  }
+
+  async function dropQueuedLink(url) {
+    let address;
+    try {
+      address = articleAddress(app.parseArticleInput(url));
+    } catch {
+      return;
+    }
+    for (const item of await listInbox().catch(() => [])) {
+      if (item.html || item.text || item.files?.length || !item.url) continue;
+      let queued;
+      try {
+        queued = articleAddress(app.parseArticleInput(item.url));
+      } catch {
+        continue;
+      }
+      if (queued === address) await deleteInboxItem(item.id).catch(() => {});
+    }
   }
 
   // Saved web pages and text files picked with the Import button.

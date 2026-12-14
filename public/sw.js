@@ -80,12 +80,19 @@ self.addEventListener("fetch", (event) => {
   if (url.origin === SCOPE.origin) {
     if (!url.pathname.startsWith(SCOPE.pathname)) return;
     const path = url.pathname.slice(SCOPE.pathname.length);
-    if (request.mode === "navigate") {
-      // The WebGPU stress harness always comes from the network.
-      if (path.startsWith("webgpu-test")) return;
+    // Only the app's own page is the app shell. Other navigations are files
+    // opened or downloaded directly (the manifest, send-to-hear.shortcut) and
+    // must get the file itself: answering them with the shell made iOS save
+    // index.html as the shortcut.
+    if (request.mode === "navigate" && (path === "" || path === "index.html")) {
       event.respondWith(appPage(request));
       return;
     }
+    // The WebGPU stress harness always comes from the network, and so does
+    // the shortcut: when a worker answers a download, iOS Safari drops its
+    // type and saves it as "Send to Hear.shortcut.html", which Shortcuts
+    // refuses to open.
+    if (path.startsWith("webgpu-test") || path.endsWith(".shortcut")) return;
     if (path === "cover") {
       event.respondWith(cacheFirst(request, IMAGE_CACHE, { trim: true }));
       return;
