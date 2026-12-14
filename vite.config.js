@@ -166,7 +166,7 @@ function localRecoveryProxy() {
 // WASM, espeak-ng, transformers.js) is left out of the precache: it is cached
 // the first time a natural voice is chosen, so system-voice listeners never
 // download it.
-const NEURAL_RUNTIME_ASSET = /(?:tts-worker|kitten-runtime|supertonic-runtime|kokoro|phonemizer|model-fetch|ort-wasm|transformers|onnx)/i;
+const NEURAL_RUNTIME_ASSET = /(?:tts-worker|kitten-runtime|kitten2-runtime|kokoro|phonemizer|model-fetch|ort-wasm|transformers|onnx)/i;
 
 function hearServiceWorkerManifest() {
   let outDir = "dist";

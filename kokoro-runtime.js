@@ -59,7 +59,7 @@ function pointNum(match) {
   return `${whole} point ${fraction.split("").join(" ")}`;
 }
 
-function normalizeText(text) {
+export function normalizeText(text) {
   return text
     .replace(/[‘’]/g, "'")
     .replace(/«/g, "“")

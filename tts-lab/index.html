@@ -25,12 +25,13 @@
     <h1>Voice lab</h1>
     <p>Runs each local voice on the same passage, one sentence at a time as Hear does, and times it. RTF is generation time ÷ audio length: below 1 keeps up with playback. Downloads come from Hugging Face the first time; nothing here is used by the listening app.</p>
     <fieldset id="engines"><legend>Engines</legend></fieldset>
+    <label><input type="checkbox" id="all-voices"> Compare every voice (reads the first two sentences)</label>
     <label for="passage">Passage</label>
     <textarea id="passage">Ada Lovelace was an English mathematician and writer, chiefly known for her work on Charles Babbage's proposed mechanical general-purpose computer, the Analytical Engine. She was the first to recognise that the machine had applications beyond pure calculation. In 1843 she published what many consider the first algorithm intended to be carried out by such a machine. Her notes, three times longer than the paper they accompanied, imagined a future in which machines might compose music.</textarea>
     <p><button id="run" type="button">Run selected</button></p>
     <p id="status" role="status">Ready.</p>
     <table>
-      <thead><tr><th>Engine</th><th>Load s</th><th>First sentence s</th><th>Audio s</th><th>Generate s</th><th>RTF</th><th>Listen</th></tr></thead>
+      <thead><tr><th>Engine · voice</th><th>Load s</th><th>First sentence s</th><th>Audio s</th><th>Generate s</th><th>RTF</th><th>Listen</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <script type="module" src="./tts-lab.js"></script>

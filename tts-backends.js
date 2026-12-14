@@ -215,26 +215,23 @@ export class KittenWasm extends WorkerTtsBackend {
   }
 }
 
-// Prototype: Supertonic 3 (Supertone, OpenRAIL-M). `model` is the full
-// Supertone/supertonic-3 (fp32, ≈400 MB) or soniqo/Supertonic-3-ONNX-INT8
-// (dynamic int8, ≈102 MB); `steps` trades quality for speed (Supertone's
-// default is 8).
-export const SUPERTONIC_MODELS = ["soniqo/Supertonic-3-ONNX-INT8", "Supertone/supertonic-3"];
+// Prototype: Kitten TTS 2 (KittenML, Apache-2.0), English. Nano and Pico are
+// one model per language; Mini is one multilingual model. `dtype` is the ONNX
+// weight format, int8 (default) or int4.
+export const KITTEN2_MODEL_OPTIONS = ["KittenML/kitten-tts-2-nano", "KittenML/kitten-tts-2-mini", "KittenML/kitten-tts-2-pico"];
 
-export class SupertonicWasm extends WorkerTtsBackend {
+export class Kitten2Wasm extends WorkerTtsBackend {
   constructor(callbacks, opts = {}) {
-    const model = SUPERTONIC_MODELS.includes(opts.model) ? opts.model : SUPERTONIC_MODELS[0];
-    const steps = Math.max(1, Math.min(16, Number(opts.steps) || 8));
-    const dtype = model.includes("INT8") ? "int8" : "fp32";
+    const model = KITTEN2_MODEL_OPTIONS.includes(opts.model) ? opts.model : KITTEN2_MODEL_OPTIONS[0];
+    const dtype = opts.dtype === "int4" ? "int4" : "int8";
     super({
-      id: "supertonic-wasm",
-      label: `Supertonic 3 ${dtype} · ${steps} steps`,
+      id: "kitten2-wasm",
+      label: `Kitten 2 ${model.split("-").pop()} ${dtype}`,
       model,
-      version: `3-${steps}`,
+      version: "2.0",
       device: "wasm",
       dtype,
-      steps,
-      defaultVoice: opts.voice || "F1",
+      defaultVoice: opts.voice || "Eleanor",
     }, callbacks);
   }
 }

@@ -70,7 +70,7 @@ async function inflateRaw(bytes) {
 
 const KITTEN_CACHE_NAME = "kitten-cache";
 
-async function parseNpzVoices(buffer) {
+export async function parseNpzVoices(buffer) {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
   let endOffset = -1;
