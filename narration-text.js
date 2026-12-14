@@ -64,6 +64,19 @@ export function segmentNarrationSentences(text, lang) {
   return sentences.flatMap((sentence) => splitLongText(sentence));
 }
 
+// Where a narrated sentence sits in its paragraph's displayed text, searching
+// forward from `from` so repeated sentences map in order. Verse lines may have
+// had " ." added for a pause; that is not on the page. Returns null when the
+// sentence cannot be found, so the reader falls back to the whole paragraph.
+export function locateSentence(blockText, sentence, from = 0) {
+  for (const needle of [sentence, sentence.replace(/\s+\.$/, "")]) {
+    if (!needle) continue;
+    const start = blockText.indexOf(needle, from);
+    if (start >= 0) return { start, end: start + needle.length };
+  }
+  return null;
+}
+
 export function countWords(text) {
   return String(text || "").match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length || 1;
 }
