@@ -18,6 +18,13 @@ describe("Kitten TTS 2 frontend", () => {
     expect(await runtime().phonemes("The cat's engine!")).toBe("ðə kˈæts ˈɛnʤᵊn!");
   });
 
+  it("writes quotation marks as misaki's curly quotes, so quoted words are spoken", async () => {
+    expect(await runtime().phonemes('The cat was "a cat".')).toBe("ðə kˈæt wʌz “ə kˈæt”.");
+    expect(await runtime().phonemes("The cat was “a cat”.")).toBe("ðə kˈæt wʌz “ə kˈæt”.");
+    expect(await runtime().phonemes("The cat was 'a cat'.")).toBe("ðə kˈæt wʌz ə kˈæt.");
+    expect(await runtime().phonemes("A cat (the engine).")).toBe("ə kˈæt (ðə ˈɛnʤᵊn).");
+  });
+
   it("sends unknown words to espeak and maps them onto misaki letters", async () => {
     const spoken = await runtime().phonemes("Babbage joined.");
     expect(spoken).toMatch(/ʤ/);

@@ -43,7 +43,18 @@ function espeakToMisaki(phonemes) {
 // Phonemizer v2 (Mini) folds these after v1's English output.
 const FOLD_EXTRA = [[/ /g, " "], [/\t/g, " "], [/[«»‘’'~·#]/g, ""], [/g/g, "ɡ"]];
 
-const WORD = /[A-Za-z][A-Za-z'’]*(?:-[A-Za-z][A-Za-z'’]*)*|\d[\d,]*(?:\.\d+)?|[;:,.!?—…"()“”]|\s+|./g;
+const WORD = /[A-Za-z][A-Za-z'’]*(?:-[A-Za-z][A-Za-z'’]*)*|\d[\d,]*(?:\.\d+)?|[;:,.!?—…"()“”«»]|\s+|./g;
+
+// misaki writes quotation marks as “ and ” (spaCy's `` and '' tags), and
+// brackets as ( and ). The models barely saw the straight " in training: after
+// one, every later phoneme gets a single frame, so a quoted phrase at the end
+// of a sentence ("abundance denial") is swallowed.
+function punctuation(piece, before) {
+  if (piece === "«") return "(";
+  if (piece === "»") return ")";
+  if (piece === '"' || piece === "“" || piece === "”") return !before || /[\s(—]$/.test(before) ? "“" : "”";
+  return piece;
+}
 
 export class Kitten2Runtime {
   constructor({ onProgress, model, weights = "int8" } = {}) {
@@ -88,7 +99,8 @@ export class Kitten2Runtime {
   }
 
   lookup(word) {
-    const lower = word.toLowerCase().replace(/’/g, "'");
+    // A closing single quote ('abundance denial') is not part of the word.
+    const lower = word.toLowerCase().replace(/’/g, "'").replace(/(?<!s)'+$/, "");
     if (this.lexicon[lower]) return this.lexicon[lower];
     // misaki's possessive rule
     if (lower.endsWith("'s") && this.lexicon[lower.slice(0, -2)]) {
@@ -108,7 +120,7 @@ export class Kitten2Runtime {
     const unknown = [];
     for (const piece of pieces) {
       if (/^\s+$/.test(piece)) out.push(" ");
-      else if (/^[;:,.!?—…"()“”]$/.test(piece)) out.push(piece);
+      else if (/^[;:,.!?—…"()“”«»]$/.test(piece)) out.push(punctuation(piece, out.at(-1)));
       else if (/^[A-Za-z]/.test(piece)) {
         const known = this.lookup(piece);
         if (known) out.push(known);

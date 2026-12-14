@@ -615,6 +615,23 @@ body.library-open .header-search {
   background: var(--wash);
 }
 
+.offline-status {
+  display: inline-flex;
+  min-height: 28px;
+  padding: 0 10px;
+  gap: 6px;
+  align-items: center;
+  border-radius: 999px;
+  color: var(--ink-2);
+  background: var(--wash);
+  font-size: 13px;
+}
+
+.offline-status .icon {
+  width: 15px;
+  height: 15px;
+}
+
 .header-actions .icon-button {
   width: 40px;
   height: 40px;
@@ -631,6 +648,20 @@ body.library-open .header-search {
 
 .label-short {
   display: none;
+}
+
+/* Offline, the header makes room for the "Offline" badge. */
+.header-actions:has(.offline-status:not([hidden])) .header-link .label-long {
+  display: none;
+}
+
+.header-actions:has(.offline-status:not([hidden])) .header-link .label-short {
+  display: inline;
+}
+
+.header-link .label-long,
+.header-link .label-short {
+  white-space: nowrap;
 }
 
 /* ── Library ─────────────────────────────────────────────────────────────── */
@@ -1327,6 +1358,45 @@ body.library-open .header-search {
 .article-meta a:hover {
   color: var(--ink);
   text-decoration-color: currentColor;
+}
+
+.offline-toggle {
+  display: flex;
+  width: fit-content;
+  margin-top: 8px;
+  padding: 0;
+  gap: 4px;
+  align-items: center;
+  border: 0;
+  color: var(--ink-3);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.offline-toggle .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.offline-toggle[data-saved="true"] {
+  color: var(--ink-2);
+}
+
+.offline-toggle[data-saved="true"] .icon-save,
+.offline-toggle[data-saved="false"] .icon-saved {
+  display: none;
+}
+
+.offline-toggle[data-saved="false"] span {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.offline-toggle:hover {
+  color: var(--ink);
 }
 
 .hero-play {

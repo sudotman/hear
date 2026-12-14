@@ -1,7 +1,10 @@
 export const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
-// Kitten TTS 2 Nano (KittenML, Apache-2.0) is the recommended Kitten; the 0.8
-// models stay selectable for existing installs.
+// Kitten TTS 2 (KittenML, Apache-2.0) in its three sizes. Nano is the
+// recommended Kitten. The 0.8 models are no longer offered: a saved 0.8
+// choice moves to Nano 2 (main.js).
+export const KITTEN2_PICO_MODEL = "KittenML/kitten-tts-2-pico";
 export const KITTEN2_NANO_MODEL = "KittenML/kitten-tts-2-nano";
+export const KITTEN2_MINI_MODEL = "KittenML/kitten-tts-2-mini";
 export const KITTEN_08_NANO_MODEL = "onnx-community/KittenTTS-Nano-v0.8-ONNX";
 export const KITTEN_DEFAULT_MODEL = KITTEN2_NANO_MODEL;
 
@@ -18,14 +21,10 @@ export const KOKORO_MODEL_FILES = Object.freeze({
   fp32: "onnx/model.onnx",
 });
 export const KITTEN_DTYPES = ["fp32"];
-export const KITTEN_MODELS = [
-  KITTEN2_NANO_MODEL,
-  KITTEN_08_NANO_MODEL,
-  "KittenML/kitten-tts-micro-0.8",
-  "KittenML/kitten-tts-mini-0.8",
-];
+export const KITTEN_MODELS = [KITTEN2_PICO_MODEL, KITTEN2_NANO_MODEL, KITTEN2_MINI_MODEL];
 export const KITTEN_VOICES = ["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"];
-// Kitten TTS 2's English voices, as its config.json describes them.
+// Kitten TTS 2's English voices, as its config.json files describe them.
+// Each size has its own set; Edith is in all three.
 export const KITTEN2_VOICES = Object.freeze({
   Edith: "Elderly grandmother, soft",
   Eleanor: "Somber historian",
@@ -33,10 +32,18 @@ export const KITTEN2_VOICES = Object.freeze({
   Serena: "Gentle yoga instructor",
   Iris: "Hushed museum guide",
   Grace: "Soothing nurse",
+  Diana: "Stern military officer",
   Otis: "Rumbling blues musician",
   Vincent: "Hushed museum guide",
   Max: "Energetic sports announcer",
   Danny: "Cheerful podcast host",
+  Frank: "Grizzled war veteran, gravelly",
+});
+const KITTEN2_NANO_VOICES = ["Edith", "Eleanor", "Martha", "Serena", "Iris", "Grace", "Otis", "Vincent", "Max", "Danny"];
+export const KITTEN2_MODEL_VOICES = Object.freeze({
+  [KITTEN2_PICO_MODEL]: ["Edith", "Eleanor", "Otis", "Frank"],
+  [KITTEN2_NANO_MODEL]: KITTEN2_NANO_VOICES,
+  [KITTEN2_MINI_MODEL]: ["Edith", "Eleanor", "Martha", "Serena", "Iris", "Grace", "Diana", "Otis", "Vincent", "Max", "Danny"],
 });
 export const KITTEN2_DEFAULT_VOICE = "Edith";
 
@@ -46,7 +53,7 @@ export function isKitten2(model) {
 
 // The voices of a Kitten model, its default voice, and its ONNX weights.
 export function kittenVoicesFor(model) {
-  return isKitten2(model) ? Object.keys(KITTEN2_VOICES) : KITTEN_VOICES;
+  return isKitten2(model) ? KITTEN2_MODEL_VOICES[model] || KITTEN2_NANO_VOICES : KITTEN_VOICES;
 }
 
 export function kittenDefaultVoice(model) {
@@ -70,9 +77,14 @@ const KITTEN_WEIGHTS_MB = {
   "KittenML/kitten-tts-mini-0.8": 78,
 };
 const KITTEN_VOICES_MB = 3.3;
-// Kitten TTS 2 Nano, English: int8 model 17.4 MB, voices 5.2 MB, and the
-// pronunciation dictionary (g2p/cmu_misaki_us.json) 3.4 MB.
-const KITTEN2_NANO_MB = 26;
+// Kitten TTS 2, English, int8 model + voices + the pronunciation dictionary
+// (g2p/cmu_misaki_us.json, 3.4 MB): Pico 8.0 + 2.1, Nano 17.4 + 5.2,
+// Mini 82.7 + 5.7.
+const KITTEN2_MB = {
+  [KITTEN2_PICO_MODEL]: 13.5,
+  [KITTEN2_NANO_MODEL]: 26,
+  [KITTEN2_MINI_MODEL]: 92,
+};
 
 function kokoroSize(dtype, device = "wasm") {
   const weights = KOKORO_WEIGHTS_MB[device === "webgpu" ? "fp32" : dtype] || KOKORO_WEIGHTS_MB.q8;
@@ -80,7 +92,7 @@ function kokoroSize(dtype, device = "wasm") {
 }
 
 function kittenSize(model) {
-  if (isKitten2(model)) return Math.round(KITTEN2_NANO_MB + RUNTIME_MB);
+  if (isKitten2(model)) return Math.round((KITTEN2_MB[model] || KITTEN2_MB[KITTEN2_NANO_MODEL]) + RUNTIME_MB);
   return Math.round((KITTEN_WEIGHTS_MB[model] || KITTEN_WEIGHTS_MB[KITTEN_08_NANO_MODEL]) + KITTEN_VOICES_MB + RUNTIME_MB);
 }
 
@@ -106,10 +118,9 @@ export const SPEECH_ENGINES = Object.freeze([
 ]);
 
 const KITTEN_VARIANTS = [
-  [KITTEN2_NANO_MODEL, "Nano 2", "Kitten TTS 2 · 17M parameters · recommended"],
-  ["KittenML/kitten-tts-micro-0.8", "Micro 0.8", "40M parameters · experimental"],
-  [KITTEN_08_NANO_MODEL, "Nano 0.8", "15M parameters · previous version"],
-  ["KittenML/kitten-tts-mini-0.8", "Mini 0.8", "80M parameters · experimental"],
+  [KITTEN2_PICO_MODEL, "Pico", "Kitten TTS 2 · 7M parameters · smallest · 4 voices"],
+  [KITTEN2_NANO_MODEL, "Nano", "Kitten TTS 2 · 17M parameters · recommended"],
+  [KITTEN2_MINI_MODEL, "Mini", "Kitten TTS 2 · 82M parameters · richest · slower"],
 ];
 
 const KOKORO_VARIANTS = [

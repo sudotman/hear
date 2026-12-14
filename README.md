@@ -49,7 +49,7 @@ voice and compute choices are explicit and saved on this device. fresh installs 
 
 the voices are;
 - **instant — system voice:** the browser's web speech api. it starts immediately and is the fallback for non-english works.
-- **efficient — kitten:** kitten tts 2 nano (17m, `KittenML/kitten-tts-2-nano`, `int8`, ten english voices, edith by default) through `onnxruntime-web/wasm`, about 40 mb with the runtime. the older kitten 0.8 nano, micro and mini are still selectable.
+- **efficient — kitten:** kitten tts 2 (`int8`, edith by default) through `onnxruntime-web/wasm`, in three sizes: pico (7m, four voices, about 28 mb with the runtime), nano (17m, `KittenML/kitten-tts-2-nano`, ten voices, about 40 mb, recommended) and mini (82m, eleven voices, about 106 mb). a saved kitten 0.8 choice moves to nano.
 - **natural — kokoro:** kokoro 82m, `onnx-community/Kokoro-82M-v1.0-ONNX`; use `q8` with `wasm` or `fp32` with `webgpu`.
 
 i personal recommend kitten-mini for the smoothest playback
