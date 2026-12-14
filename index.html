@@ -440,24 +440,26 @@
       </header>
       <section class="sheet-section" aria-labelledby="apple-shortcut-title">
         <div class="section-head"><h3 id="apple-shortcut-title">iPhone &amp; iPad share sheet</h3></div>
-        <p class="section-lede">Share any article from Safari to Hear, even offline: the shortcut pulls the article out on your phone and hands it to Hear, which saves it for listening.</p>
+        <p class="section-lede">Share any article from Safari to Hear. The shortcut opens it in Hear, which saves a copy for listening offline, and copies the whole article too, for when you’re offline.</p>
         <a class="button button-primary button-wide" href="./send-to-hear.shortcut" download="Send to Hear.shortcut">
           Add the “Send to Hear” shortcut <span aria-hidden="true">↓</span>
         </a>
         <ol class="setup-steps">
           <li>Tap the button, open the download, and choose Add Shortcut.</li>
           <li>In Safari, tap Share → Send to Hear. The first time, allow it to open hear.satyam.lol.</li>
+          <li>Offline? Hear keeps the link and saves the article when you’re back online. To listen right away, tap “Paste a shared article”.</li>
           <li>Keep Hear in Safari. When you add it to the Home Screen, turn off “Open as Web App”, so the shortcut and the icon share one library.</li>
         </ol>
-        <p class="field-hint">Using Hear as a Home Screen web app instead? Copy a link or text, then tap “Paste a shared article” on Hear’s home page.</p>
+        <p class="field-hint">Using Hear as a Home Screen web app instead? Share to Send to Hear, then open the app and tap “Paste a shared article”.</p>
         <details class="setup-manual">
           <summary>Build the shortcut yourself</summary>
           <ol class="setup-steps">
             <li>In Shortcuts, make a new shortcut and turn on Show in Share Sheet (Safari web pages and URLs).</li>
             <li>Add Get Article using Safari Reader from Shortcut Input.</li>
             <li>Add Make HTML from Rich Text from Article.</li>
-            <li>Add URL Encode for HTML from Rich Text.</li>
-            <li><span>Add Open URLs with <code>https://hear.satyam.lol/#url=</code>Shortcut Input<code>&amp;title=</code>Article Title<code>&amp;html=</code>URL Encoded Text.</span></li>
+            <li>Add Copy to Clipboard with HTML from Rich Text.</li>
+            <li>Add URL Encode for Shortcut Input.</li>
+            <li><span>Add Open URLs with <code>https://hear.satyam.lol/?via=shortcut&amp;url=</code>URL Encoded Text.</span></li>
           </ol>
         </details>
       </section>

@@ -4,3 +4,7 @@
   Cross-Origin-Resource-Policy: same-origin
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+/send-to-hear.shortcut
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment; filename="Send to Hear.shortcut"

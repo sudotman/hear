@@ -121,6 +121,8 @@ function localCatalogProxy() {
   };
 }
 
+const SHORTCUT_DISPOSITION = 'attachment; filename="Send to Hear.shortcut"';
+
 function localArticleProxy() {
   return {
     name: "hear-local-article-proxy",
@@ -181,7 +183,7 @@ function hearServiceWorkerManifest() {
       const files = walk(outDir)
         .map((file) => relative(outDir, file).split(sep).join("/"))
         .filter((file) => !file.startsWith("webgpu-test/") && !/^assets\/webgpu-?test/i.test(file))
-        .filter((file) => !["sw.js", "_headers", "_routes.json"].includes(file) && !file.endsWith(".map"))
+        .filter((file) => !["sw.js", "_headers", "_routes.json"].includes(file) && !/\.(?:map|shortcut)$/.test(file))
         .sort();
       const hash = createHash("sha256");
       for (const file of files) hash.update(file).update(readFileSync(join(outDir, file)));
@@ -200,6 +202,38 @@ function hearServiceWorkerManifest() {
   };
 }
 
+function shortcutDownloadHeaders() {
+  // The dev and preview servers send .shortcut files with no Content-Type, so
+  // iOS Safari saves them as "Send to Hear.shortcut.html", which Shortcuts
+  // won't import. Match what public/_headers gives the deployed file.
+  const setHeaders = (request, response, next) => {
+    if (/\/send-to-hear\.shortcut(?:\?|$)/.test(request.url || "")) {
+      // The static server writes its own (empty) Content-Type with writeHead,
+      // so set ours last.
+      const writeHead = response.writeHead;
+      response.writeHead = function (status, ...rest) {
+        const headers = rest.find((value) => value && typeof value === "object");
+        if (headers) for (const name of Object.keys(headers)) {
+          if (/^content-(?:type|disposition)$/i.test(name)) delete headers[name];
+        }
+        this.setHeader("Content-Type", "application/octet-stream");
+        this.setHeader("Content-Disposition", SHORTCUT_DISPOSITION);
+        return writeHead.call(this, status, ...rest);
+      };
+    }
+    next();
+  };
+  return {
+    name: "hear-shortcut-download-headers",
+    configureServer(server) {
+      server.middlewares.use(setHeaders);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(setHeaders);
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     webkitReadableStreamPatch(),
@@ -208,6 +242,7 @@ export default defineConfig({
     localArticleProxy(),
     localRecoveryProxy(),
     hearServiceWorkerManifest(),
+    shortcutDownloadHeaders(),
   ],
   base: "./",
   server: {

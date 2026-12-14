@@ -33,9 +33,9 @@ once hear is installed (add to home screen, or install from the address bar), it
 
 ### iphone and ipad
 
-safari doesn't support the web share target api, so a website can't appear in the ios share sheet. hear ships an apple shortcut instead, **send to hear** (`public/send-to-hear.shortcut`, linked from "set up the share shortcut" on the articles tab). in safari, share → send to hear pulls the article out with safari reader on the phone, so it works offline, and opens `hear.satyam.lol/#hear=<article>`. the article travels in the url fragment, which never reaches a server, and hear saves it for listening. links shared from other apps are sent as links and wait in the inbox while offline.
+safari doesn't support the web share target api, so a website can't appear in the ios share sheet. hear ships an apple shortcut instead, **send to hear** (`public/send-to-hear.shortcut`, linked from "set up the share shortcut" on the articles tab). in safari, share → send to hear does two things: it opens `hear.satyam.lol/?via=shortcut&url=<the page>`, so hear fetches the article and saves a copy in my library (offline, the link waits in the inbox until you're back online), and it pulls the article out with safari reader on the phone and copies it to the clipboard. so offline, or in the home-screen web app, tap "paste a shared article" to listen straight away. the article can't travel in the link itself: ios cuts links opened from another app to 2,047 characters.
 
-shortcuts opens links in safari, which keeps its storage apart from a home-screen web app. so keep hear in safari: on ios 26, turn off "open as web app" when adding it to the home screen. if you do use the web app, copy a link or text and tap "paste a shared article". the setup sheet also lists the steps to build the shortcut by hand, which sends `#url=…&title=…&html=…`.
+shortcuts opens links in safari, which keeps its storage apart from a home-screen web app. keep hear in safari (on ios 26, turn off "open as web app" when adding it to the home screen), or use paste in the web app. the setup sheet also lists the steps to build the shortcut by hand.
 
 `python3 scripts/build-shortcut.py` rebuilds and signs the shortcut (macos, `shortcuts sign`). `?url=` links (the mac bookmarklet and older shortcuts) open the saved copy offline, or join the inbox.
 
