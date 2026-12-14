@@ -229,14 +229,16 @@ test("keeps neural models idle until explicit download consent", async ({ page }
 
   await page.locator('#engine-options [data-engine="kitten"]').click();
   await expect(page.locator('#engine-options [data-engine="kitten"]')).toHaveAttribute("aria-checked", "true");
-  await expect(page.locator("#active-model-label")).toContainText("onnx-community/KittenTTS-Nano-v0.8-ONNX · fp32 · WASM");
+  await expect(page.locator("#active-model-label")).toContainText("KittenML/kitten-tts-2-nano · int8 · WASM");
   await expect(page.locator("#kitten-voice-row")).toBeVisible();
 
   // Variants stay tucked away and list only the selected engine's options.
   await page.locator("#model-variants summary").click();
   const variants = page.locator("#model-options [data-model-choice]:visible");
   await expect(variants).toHaveCount(3);
-  await page.locator('[data-model-choice="kitten:onnx-community/KittenTTS-Nano-v0.8-ONNX"]').click();
+  await expect(page.locator("#model-options [data-model-choice^='kitten:onnx-community']")).toHaveCount(0);
+  await page.locator('[data-model-choice="kitten:KittenML/kitten-tts-2-pico"]').click();
+  await expect(page.locator("#kitten-voice-select option")).toHaveCount(4);
   expect(modelRequests).toEqual([]);
 
   await page.locator("#preview-voice").click();

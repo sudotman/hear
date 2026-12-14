@@ -48,18 +48,22 @@ test("every engine has variants, and each engine's default exists", () => {
   expect(kokoroWasm.map((choice) => choice.sizeMb)).toEqual([...kokoroWasm.map((choice) => choice.sizeMb)].sort((a, b) => a - b));
 });
 
-test("Kitten 2 Nano is the default Kitten, with its own voices and int8 weights", async () => {
-  const { KITTEN2_NANO_MODEL, KITTEN_08_NANO_MODEL, isKitten2, kittenVoicesFor, kittenDefaultVoice, kittenDtypeFor } = await import("../app-config.js");
+test("only Kitten TTS 2 is offered: Pico, Nano and Mini, Nano by default", async () => {
+  const { KITTEN2_PICO_MODEL, KITTEN2_NANO_MODEL, KITTEN2_MINI_MODEL, KITTEN_08_NANO_MODEL, isKitten2, kittenVoicesFor, kittenDefaultVoice, kittenDtypeFor } = await import("../app-config.js");
   expect(KITTEN_DEFAULT_MODEL).toBe(KITTEN2_NANO_MODEL);
-  expect(KITTEN_MODELS).toContain(KITTEN_08_NANO_MODEL);
-  expect(isKitten2(KITTEN2_NANO_MODEL)).toBe(true);
-  expect(isKitten2(KITTEN_08_NANO_MODEL)).toBe(false);
-  expect(kittenDefaultVoice(KITTEN2_NANO_MODEL)).toBe("Edith");
-  expect(kittenVoicesFor(KITTEN2_NANO_MODEL)).toContain("Edith");
-  expect(kittenVoicesFor(KITTEN_08_NANO_MODEL)).toContain("Bella");
-  expect(kittenDtypeFor(KITTEN2_NANO_MODEL)).toBe("int8");
-  const nano2 = SPEECH_MODEL_CHOICES.find((choice) => choice.id === `kitten:${KITTEN2_NANO_MODEL}`);
-  expect(nano2.dtype).toBe("int8");
-  expect(nano2.sizeMb).toBeLessThan(SPEECH_MODEL_CHOICES.find((choice) => choice.id === `kitten:${KITTEN_08_NANO_MODEL}`).sizeMb);
+  expect(KITTEN_MODELS).toEqual([KITTEN2_PICO_MODEL, KITTEN2_NANO_MODEL, KITTEN2_MINI_MODEL]);
+  expect(KITTEN_MODELS).not.toContain(KITTEN_08_NANO_MODEL);
+  expect(KITTEN_MODELS.every(isKitten2)).toBe(true);
+  expect(SPEECH_MODEL_CHOICES.filter((choice) => choice.engine === "kitten").map((choice) => choice.name)).toEqual(["Pico", "Nano", "Mini"]);
+  // Each size has its own voices; Edith, the default, is in all three.
+  expect(kittenVoicesFor(KITTEN2_PICO_MODEL)).toEqual(["Edith", "Eleanor", "Otis", "Frank"]);
+  expect(kittenVoicesFor(KITTEN2_NANO_MODEL)).toHaveLength(10);
+  expect(kittenVoicesFor(KITTEN2_MINI_MODEL)).toContain("Diana");
+  for (const model of KITTEN_MODELS) {
+    expect(kittenDefaultVoice(model)).toBe("Edith");
+    expect(kittenVoicesFor(model)).toContain("Edith");
+    expect(kittenDtypeFor(model)).toBe("int8");
+  }
   expect(getModelDownloadDetails({ backend: "kitten", kittenModel: KITTEN2_NANO_MODEL }).label).toMatch(/kitten-tts-2-nano · int8 · WASM/);
+  expect(getModelDownloadDetails({ backend: "kitten", kittenModel: KITTEN2_NANO_MODEL }).sizeMb).toBe(40);
 });

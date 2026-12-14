@@ -60,6 +60,10 @@
       </form>
 
       <nav class="header-actions" aria-label="Site">
+        <span class="offline-status" id="offline-status" role="status" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M8.6 16.2a4.8 4.8 0 0 1 6.2-.5M5.2 12.6a9.6 9.6 0 0 1 4-2.3m5.5-.1a9.6 9.6 0 0 1 4.1 2.4M2 9a14.4 14.4 0 0 1 3.6-2.5m4.6-1.4A14.4 14.4 0 0 1 22 9M12 19.5h.01" /></svg>
+          <span>Offline</span>
+        </span>
         <button class="header-link" id="library-button" type="button" hidden>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M10 4v16M15 5l4 15" /></svg>
           <span>Library</span>
@@ -179,6 +183,11 @@
               <a id="source-link" href="#" target="_blank" rel="noreferrer">Original source ↗</a>
               <a id="original-source-link" href="#" target="_blank" rel="noreferrer" hidden>Original page ↗</a>
             </div>
+            <button class="offline-toggle" id="offline-toggle" type="button" data-saved="false" hidden>
+              <svg class="icon icon-saved" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+              <svg class="icon icon-save" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" /></svg>
+              <span id="offline-toggle-label">Save offline</span>
+            </button>
             <button class="hero-play" id="hero-play" type="button">
               <span class="hero-play-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5V7Z" /></svg>

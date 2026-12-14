@@ -90,6 +90,9 @@ const elements = {
   wordCountLabel: $("#word-count-label"),
   sourceLink: $("#source-link"),
   originalSourceLink: $("#original-source-link"),
+  offlineToggle: $("#offline-toggle"),
+  offlineToggleLabel: $("#offline-toggle-label"),
+  offlineStatus: $("#offline-status"),
   articleCopy: $("#article-copy"),
   outlineNav: $("#outline-nav"),
   outlineLabel: $("#outline-label"),
@@ -316,8 +319,8 @@ const _migratedKokoroDtype = localStorage.getItem(`${STORAGE_PREFIX}kokoro-dtype
 const initialKokoroDtype = KOKORO_DTYPES.includes(_migratedKokoroDtype) ? _migratedKokoroDtype : KOKORO_DTYPE_DEFAULT;
 const rawKittenModel = localStorage.getItem(`${STORAGE_PREFIX}kitten-model`);
 const initialKittenModel = KITTEN_MODELS.includes(rawKittenModel) ? rawKittenModel : KITTEN_DEFAULT_MODEL;
-// The old Nano 0.1 Transformers.js archive is not compatible with Hear's
-// Kitten Nano 0.8 runtime. Move existing installs to the supported layout.
+// Models Hear no longer offers (Kitten 0.1 and the 0.8 Nano/Micro/Mini) move
+// to Kitten TTS 2 Nano.
 if (rawKittenModel && rawKittenModel !== initialKittenModel) {
   localStorage.setItem(`${STORAGE_PREFIX}kitten-model`, initialKittenModel);
 }
@@ -381,6 +384,7 @@ const state = {
   discoveryMode: "books",
   catalogRequestId: 0,
   catalogAbortController: null,
+  catalogOffline: false,
   libraryCoverCache: new Map(),
   contentAbortController: null,
   contentRequestId: 0,
@@ -697,8 +701,31 @@ async function renderCollectionCatalog() {
     elements.catalogTitle.textContent = view.title;
     elements.catalogStatus.textContent = view.status;
   } catch (error) {
-    if (requestId === state.catalogRequestId) elements.catalogStatus.textContent = error.message;
+    if (requestId !== state.catalogRequestId) return;
+    if (isOfflineError(error)) showOfflineCatalog(requestId);
+    else elements.catalogStatus.textContent = error.message;
   }
+}
+
+// Offline, the start page says so and shows the books and articles saved on
+// this device, instead of the network's error ("Load failed" in Safari).
+async function showOfflineCatalog(requestId) {
+  state.catalogOffline = true;
+  elements.catalogProgress.hidden = true;
+  elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", "false");
+  elements.loadMore.hidden = true;
+  const offline = !navigator.onLine;
+  elements.catalogTitle.textContent = offline ? "You’re offline" : "Hear can’t reach the internet";
+  const saved = (await Promise.all(libraryEntries().map((entry) => (
+    getCachedWork(entry.key).then((work) => (work ? entry : null), () => null)
+  )))).filter(Boolean);
+  if (requestId !== state.catalogRequestId) return;
+  state.catalogItems = saved;
+  renderCatalogItems(saved, { removable: true });
+  const later = offline ? "New books and articles will load when you’re back online." : "New books and articles will load once the connection returns.";
+  elements.catalogStatus.textContent = saved.length
+    ? `${saved.length} ${saved.length === 1 ? "work is" : "works are"} saved on this device and ready to listen to. ${later}`
+    : `Nothing is saved on this device yet. ${later}`;
 }
 
 async function loadCatalog({ append = false } = {}) {
@@ -712,6 +739,11 @@ async function loadCatalog({ append = false } = {}) {
     return;
   }
   state.catalogAbortController?.abort();
+  if (!navigator.onLine) {
+    showOfflineCatalog(++state.catalogRequestId);
+    return;
+  }
+  state.catalogOffline = false;
   const controller = new AbortController();
   state.catalogAbortController = controller;
   const requestId = ++state.catalogRequestId;
@@ -815,6 +847,10 @@ async function loadCatalog({ append = false } = {}) {
   } catch (error) {
     if (requestId !== state.catalogRequestId) return;
     if (isAbortError(error)) return;
+    if (isOfflineError(error)) {
+      showOfflineCatalog(requestId);
+      return;
+    }
     elements.catalogStatus.textContent = error.message || "The public libraries could not be reached.";
     elements.catalogProgress.hidden = true;
     elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", "false");
@@ -1076,7 +1112,9 @@ async function loadCatalogItem(item, { historyMode = "push" } = {}) {
     activateWork(work, { historyMode });
   } catch (error) {
     if (isAbortError(error)) return;
-    showToast(error.message || "That book could not be opened.");
+    showToast(isOfflineError(error)
+      ? `${navigator.onLine ? "Hear can’t reach the internet" : "You’re offline"}, and this book isn’t saved on this device yet.`
+      : error.message || "That book could not be opened.");
   } finally {
     finishContentTask(controller, requestId);
   }
@@ -1311,7 +1349,9 @@ async function searchWikipedia(parsed, { scroll = true } = {}) {
     if (scroll) elements.catalogTitle.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     if (requestId !== state.catalogRequestId || isAbortError(error)) return;
-    elements.catalogStatus.textContent = error.message || "Wikipedia search didn’t respond.";
+    elements.catalogStatus.textContent = isOfflineError(error)
+      ? `${navigator.onLine ? "Hear can’t reach Wikipedia right now" : "You’re offline, so Wikipedia can’t be searched"}. Articles you’ve opened are saved in My library.`
+      : error.message || "Wikipedia search didn’t respond.";
   } finally {
     if (state.catalogAbortController === controller) state.catalogAbortController = null;
   }
@@ -1996,21 +2036,23 @@ function activeModelLabel(choice) {
   return `${label} · ${state.neuralReady && state.activeBackendId ? "loaded" : "loads when you press play"}`;
 }
 
-// The voice list follows the Kitten generation: 0.8's eight voices or
-// Kitten 2's ten described ones.
+// The voice list follows the Kitten model: each Kitten 2 size has its own
+// described voices (Pico 4, Nano 10, Mini 11).
 function renderKittenVoices() {
   const select = elements.kittenVoiceSelect;
-  const family = isKitten2(state.kittenModel) ? "2" : "0.8";
-  if (select.dataset.family !== family) {
-    select.dataset.family = family;
-    const options = family === "2"
-      ? Object.entries(KITTEN2_VOICES).map(([name, description]) => [name, `${name} · ${description.toLowerCase()}`])
+  const model = state.kittenModel;
+  const voices = kittenVoicesFor(model);
+  if (select.dataset.model !== model) {
+    select.dataset.model = model;
+    const options = isKitten2(model)
+      ? voices.map((name) => [name, `${name} · ${(KITTEN2_VOICES[name] || "").toLowerCase()}`])
       : KITTEN_VOICES.map((name, index) => [name, `${name} · ${index % 2 ? "male" : "female"}`]);
     select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
   }
-  elements.kittenVoiceTraits.textContent = family === "2"
-    ? `${KITTEN2_VOICES[state.kittenVoice] || ""}. Kitten 2 has ten English voices.`
-    : "Kitten includes eight voices.";
+  const size = SPEECH_MODEL_CHOICES.find((choice) => choice.id === `kitten:${model}`)?.name || "This Kitten";
+  elements.kittenVoiceTraits.textContent = isKitten2(model)
+    ? `${KITTEN2_VOICES[state.kittenVoice] || ""}. ${size} has ${voices.length} English voices.`
+    : `Kitten includes ${voices.length} voices.`;
 }
 
 function updateEngineUI() {
@@ -3173,6 +3215,7 @@ function activateWork(work, { historyMode = "push" } = {}) {
   updateMediaMetadata();
   updateProgress();
   rememberWork(work);
+  updateOfflineToggle(work);
   announcePlayerStatus(`${work.title} is ready to listen.`, { force: true });
 
   elements.player.hidden = false;
@@ -3189,6 +3232,58 @@ function activateWork(work, { historyMode = "push" } = {}) {
 // fetch() rejects with a TypeError when the network is gone.
 function isNetworkError(error) {
   return error?.name === "TypeError" && /fetch|network|load failed/i.test(error.message || "");
+}
+
+function isOfflineError(error) {
+  return !navigator.onLine || isNetworkError(error);
+}
+
+// The reader says whether this work is saved on this device for offline
+// listening (Hear saves every work it opens), and lets you keep or drop it.
+async function updateOfflineToggle(work = state.article) {
+  if (!work) return;
+  const saved = Boolean(await getCachedWork(work.key).catch(() => null));
+  if (state.article?.key !== work.key) return;
+  elements.offlineToggle.hidden = false;
+  elements.offlineToggle.dataset.saved = String(saved);
+  elements.offlineToggleLabel.textContent = saved ? "Saved offline" : "Save offline";
+  elements.offlineToggle.setAttribute("aria-label", saved
+    ? "Saved offline: the text and your place are on this device. Remove the offline copy"
+    : "Not saved offline. Save it on this device");
+}
+
+async function toggleOffline() {
+  const work = state.article;
+  if (!work) return;
+  const saved = elements.offlineToggle.dataset.saved === "true";
+  if (saved && work.source === "local") {
+    showToast("Imported files live only on this device. Remove it from My library to delete it.");
+    return;
+  }
+  try {
+    if (saved) {
+      await removeCachedWork(work.key);
+      showToast("Removed the offline copy. It stays in your library and opens again when you’re online.");
+    } else {
+      await cacheWork(work);
+      rememberWork(work);
+      showToast("Saved offline. The text and your place stay on this device.");
+    }
+  } catch {
+    showToast(saved ? "Couldn’t remove the offline copy." : "Couldn’t save offline. This device may be out of storage.");
+  }
+  updateOfflineToggle(work);
+}
+
+// The header says when Hear is offline; back online, the start page reloads
+// what it couldn't fetch.
+function updateConnectionState() {
+  const offline = !navigator.onLine;
+  elements.offlineStatus.hidden = !offline;
+  if (offline || !state.catalogOffline) return;
+  state.catalogOffline = false;
+  if (state.discoveryMode === "books") loadCatalog();
+  else elements.catalogStatus.textContent = "You’re back online.";
 }
 
 let inboxPromise = null;
@@ -3572,6 +3667,10 @@ if (elements.kittenVoiceSelect) {
   });
 }
 if (elements.clearAudioCache) elements.clearAudioCache.addEventListener("click", handleClearAudioCache);
+elements.offlineToggle.addEventListener("click", toggleOffline);
+window.addEventListener("online", updateConnectionState);
+window.addEventListener("offline", updateConnectionState);
+updateConnectionState();
 if (elements.clearAllData) elements.clearAllData.addEventListener("click", handleClearAllData);
 if (elements.refreshModelCache) elements.refreshModelCache.addEventListener("click", refreshModelCacheUI);
 if (elements.clearModelCache) elements.clearModelCache.addEventListener("click", handleClearModelCache);
