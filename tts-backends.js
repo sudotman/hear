@@ -214,3 +214,27 @@ export class KittenWasm extends WorkerTtsBackend {
     }, callbacks);
   }
 }
+
+// Prototype: Supertonic 3 (Supertone, OpenRAIL-M). `model` is the full
+// Supertone/supertonic-3 (fp32, ≈400 MB) or soniqo/Supertonic-3-ONNX-INT8
+// (dynamic int8, ≈102 MB); `steps` trades quality for speed (Supertone's
+// default is 8).
+export const SUPERTONIC_MODELS = ["soniqo/Supertonic-3-ONNX-INT8", "Supertone/supertonic-3"];
+
+export class SupertonicWasm extends WorkerTtsBackend {
+  constructor(callbacks, opts = {}) {
+    const model = SUPERTONIC_MODELS.includes(opts.model) ? opts.model : SUPERTONIC_MODELS[0];
+    const steps = Math.max(1, Math.min(16, Number(opts.steps) || 8));
+    const dtype = model.includes("INT8") ? "int8" : "fp32";
+    super({
+      id: "supertonic-wasm",
+      label: `Supertonic 3 ${dtype} · ${steps} steps`,
+      model,
+      version: `3-${steps}`,
+      device: "wasm",
+      dtype,
+      steps,
+      defaultVoice: opts.voice || "F1",
+    }, callbacks);
+  }
+}

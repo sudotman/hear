@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hear · voice lab</title>
+    <style>
+      :root { color: #24221d; background: #f1eee5; font: 16px/1.5 system-ui, sans-serif; }
+      body { max-width: 820px; margin: 0 auto; padding: 40px 20px; }
+      h1 { font: 600 2rem/1.1 Georgia, serif; }
+      fieldset { border: 1px solid #d8d2c4; padding: 12px 16px; margin: 0 0 16px; }
+      label { display: block; margin: 4px 0; }
+      textarea { width: 100%; min-height: 7em; font: inherit; padding: 8px; box-sizing: border-box; }
+      button { padding: 10px 16px; border: 0; color: white; background: #24221d; cursor: pointer; font: inherit; }
+      button:disabled { opacity: .45; cursor: wait; }
+      table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: .9rem; }
+      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #d8d2c4; vertical-align: top; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; }
+      audio { width: 220px; height: 32px; }
+      .fail { color: #9b2f2f; }
+    </style>
+  </head>
+  <body>
+    <p><a href="../">← Hear</a></p>
+    <h1>Voice lab</h1>
+    <p>Runs each local voice on the same passage, one sentence at a time as Hear does, and times it. RTF is generation time ÷ audio length: below 1 keeps up with playback. Downloads come from Hugging Face the first time; nothing here is used by the listening app.</p>
+    <fieldset id="engines"><legend>Engines</legend></fieldset>
+    <label for="passage">Passage</label>
+    <textarea id="passage">Ada Lovelace was an English mathematician and writer, chiefly known for her work on Charles Babbage's proposed mechanical general-purpose computer, the Analytical Engine. She was the first to recognise that the machine had applications beyond pure calculation. In 1843 she published what many consider the first algorithm intended to be carried out by such a machine. Her notes, three times longer than the paper they accompanied, imagined a future in which machines might compose music.</textarea>
+    <p><button id="run" type="button">Run selected</button></p>
+    <p id="status" role="status">Ready.</p>
+    <table>
+      <thead><tr><th>Engine</th><th>Load s</th><th>First sentence s</th><th>Audio s</th><th>Generate s</th><th>RTF</th><th>Listen</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <script type="module" src="./tts-lab.js"></script>
+  </body>
+</html>

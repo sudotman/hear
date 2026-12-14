@@ -18,6 +18,8 @@ Hear (repo `hearwiki`) is a Vite-powered static web app that turns Wikipedia art
 - `tts-cache.js` — IndexedDB cache for generated WAVs (key: text+model+voice+speed+dtype) + persistent storage request.
 - `styles.css` — visual system and responsive layout.
 - `vite.config.js` — `base: "./"`, COOP/COEP headers for `crossOriginIsolated`, worker `format: "es"`, multi-entry (`main` + `webgpu-test`).
+- `tts-lab/` — voice lab (multi-entry `ttsLab`, kept out of the service worker): runs Kitten, Kokoro and Supertonic on one passage sentence by sentence, times load/first sentence/RTF, and plays each result. `?engines=…&autorun=1` runs without clicks; results are on `window.hearLab`.
+- `supertonic-runtime.js` — prototype Supertonic 3 runtime (Supertone; model OpenRAIL-M, sample code MIT) on `onnxruntime-web/wasm`: duration predictor → text encoder → vector estimator × steps → vocoder, 44.1 kHz, voices F1–F5/M1–M5, no phonemizer. `SupertonicWasm` in `tts-backends.js` (`soniqo/Supertonic-3-ONNX-INT8` ≈102 MB, or `Supertone/supertonic-3` fp32 ≈400 MB). Used by the lab only; not offered in the voice sheet.
 - `webgpu-test/` — isolated WebGPU stress harness (20× RTF, Transformers.js Kokoro FP32) — run before allowing WebGPU on a new iOS/Safari release.
 - `.github/workflows/deploy-pages.yml` — Cloudflare Pages deploy (expects `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`, project `hearwiki`), not GitHub Pages.
 - `public/_headers` — `Cross-Origin-Opener-Policy`/`Cross-Origin-Embedder-Policy` for WASM threading.

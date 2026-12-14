@@ -92,7 +92,7 @@ self.addEventListener("fetch", (event) => {
     // the shortcut: when a worker answers a download, iOS Safari drops its
     // type and saves it as "Send to Hear.shortcut.html", which Shortcuts
     // refuses to open.
-    if (path.startsWith("webgpu-test") || path.endsWith(".shortcut")) return;
+    if (path.startsWith("webgpu-test") || path.startsWith("tts-lab") || path.endsWith(".shortcut")) return;
     if (path === "cover") {
       event.respondWith(cacheFirst(request, IMAGE_CACHE, { trim: true }));
       return;
