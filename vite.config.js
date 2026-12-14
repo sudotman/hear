@@ -121,7 +121,7 @@ function localCatalogProxy() {
   };
 }
 
-const SHORTCUT_DISPOSITION = 'attachment; filename="Send to Hear.shortcut"';
+const SHORTCUT_NAMES = { "send-to-hear": "Send to Hear", "copy-for-hear": "Copy for Hear" };
 
 function localArticleProxy() {
   return {
@@ -205,9 +205,10 @@ function hearServiceWorkerManifest() {
 function shortcutDownloadHeaders() {
   // The dev and preview servers send .shortcut files with no Content-Type, so
   // iOS Safari saves them as "Send to Hear.shortcut.html", which Shortcuts
-  // won't import. Match what public/_headers gives the deployed file.
+  // won't import. Match what public/_headers gives the deployed files.
   const setHeaders = (request, response, next) => {
-    if (/\/send-to-hear\.shortcut(?:\?|$)/.test(request.url || "")) {
+    const name = SHORTCUT_NAMES[/\/([a-z-]+)\.shortcut(?:\?|$)/.exec(request.url || "")?.[1]];
+    if (name) {
       // The static server writes its own (empty) Content-Type with writeHead,
       // so set ours last.
       const writeHead = response.writeHead;
@@ -217,7 +218,7 @@ function shortcutDownloadHeaders() {
           if (/^content-(?:type|disposition)$/i.test(name)) delete headers[name];
         }
         this.setHeader("Content-Type", "application/octet-stream");
-        this.setHeader("Content-Disposition", SHORTCUT_DISPOSITION);
+        this.setHeader("Content-Disposition", `attachment; filename="${name}.shortcut"`);
         return writeHead.call(this, status, ...rest);
       };
     }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Builds public/send-to-hear.shortcut, the iPhone/iPad share-sheet route into Hear.
+"""Builds the iPhone/iPad share-sheet routes into Hear: public/send-to-hear.shortcut
+and public/copy-for-hear.shortcut.
 
 iOS has no Web Share Target, so this Apple Shortcut sits in the share sheet
 instead. On a Safari page it pulls the article out with Safari Reader (on the
@@ -10,11 +11,15 @@ fetches and saves the link; offline it keeps the link for later and the
 "Paste a shared article" button opens the copied article at once. Anything
 else (a link from another app, or text) is copied as { url, text }.
 
+"Copy for Hear" copies the same thing and stops there, with a notification:
+it opens nothing, for the Home Screen web app (whose library Safari can't
+reach) or for listening later. Hear's Paste button opens what it copied.
+
 The article can't travel in the link itself: iOS cuts links opened from
 another app to 2,047 characters (and Shortcuts' Open URLs cut far sooner).
 
 Usage (macOS): python3 scripts/build-shortcut.py [--base https://hear.satyam.lol/]
-Writes an unsigned plist, then signs it with `shortcuts sign --mode anyone`.
+Writes unsigned plists, then signs them with `shortcuts sign --mode anyone`.
 """
 import argparse
 import plistlib
@@ -122,8 +127,28 @@ def link_or_text_branch():
     ]
 
 
-def build(base):
-    page_type, group, copied, encoded, address = (new_uuid() for _ in range(5))
+def open_in_hear(base):
+    """Then Hear, with the link alone."""
+    encoded, address = new_uuid(), new_uuid()
+    return [
+        action("urlencode", UUID=encoded, WFEncodeMode="Encode", WFInput=token_string(ref_variable("link"))),
+        action("gettext", UUID=address, WFTextActionText=token_string(
+            f"{base}?via=shortcut&url=", ref_output(encoded, "URL Encoded Text"))),
+        action("openurl", WFInput=attachment(ref_output(address, "Text"))),
+    ]
+
+
+def copied_notice():
+    """Copy for Hear opens nothing, so say what it did."""
+    return [
+        action("notification", WFNotificationActionTitle="Copied for Hear",
+               WFNotificationActionBody="Open Hear and tap “Paste a shared article” to listen.",
+               WFNotificationActionSound=False),
+    ]
+
+
+def build(finish):
+    page_type, group, copied = (new_uuid() for _ in range(3))
     actions = [
         action("getitemtype", WFInput=attachment(ref_input()), UUID=page_type),
         action(
@@ -141,11 +166,7 @@ def build(base):
         # The whole share, for Hear's Paste button. Kept off other devices.
         action("gettext", UUID=copied, WFTextActionText=token_string("hear:", ref_variable("payload"))),
         action("setclipboard", WFInput=attachment(ref_output(copied, "Text")), WFLocalOnly=True),
-        # Then Hear, with the link alone.
-        action("urlencode", UUID=encoded, WFEncodeMode="Encode", WFInput=token_string(ref_variable("link"))),
-        action("gettext", UUID=address, WFTextActionText=token_string(
-            f"{base}?via=shortcut&url=", ref_output(encoded, "URL Encoded Text"))),
-        action("openurl", WFInput=attachment(ref_output(address, "Text"))),
+        *finish,
     ]
 
     return {
@@ -171,21 +192,27 @@ def build(base):
     }
 
 
+def write(workflow, name, output, unsigned_only):
+    if unsigned_only:
+        output.write_bytes(plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY))
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            unsigned = Path(directory) / f"{name}.shortcut"
+            unsigned.write_bytes(plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY))
+            subprocess.run(["shortcuts", "sign", "--mode", "anyone", "--input", str(unsigned), "--output", str(output)], check=True)
+    print(f"wrote {output}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="https://hear.satyam.lol/")
-    parser.add_argument("--output", default=str(Path(__file__).resolve().parent.parent / "public" / "send-to-hear.shortcut"))
-    parser.add_argument("--unsigned", action="store_true", help="write the plist without signing")
+    parser.add_argument("--output-dir", default=str(Path(__file__).resolve().parent.parent / "public"))
+    parser.add_argument("--unsigned", action="store_true", help="write the plists without signing")
     args = parser.parse_args()
-    workflow = build(args.base if args.base.endswith("/") else f"{args.base}/")
-    if args.unsigned:
-        Path(args.output).write_bytes(plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY))
-        return
-    with tempfile.TemporaryDirectory() as directory:
-        unsigned = Path(directory) / "Send to Hear.shortcut"
-        unsigned.write_bytes(plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY))
-        subprocess.run(["shortcuts", "sign", "--mode", "anyone", "--input", str(unsigned), "--output", args.output], check=True)
-    print(f"wrote {args.output}")
+    base = args.base if args.base.endswith("/") else f"{args.base}/"
+    folder = Path(args.output_dir)
+    write(build(open_in_hear(base)), "Send to Hear", folder / "send-to-hear.shortcut", args.unsigned)
+    write(build(copied_notice()), "Copy for Hear", folder / "copy-for-hear.shortcut", args.unsigned)
 
 
 if __name__ == "__main__":
