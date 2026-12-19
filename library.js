@@ -181,10 +181,72 @@ async function fetchGutendexPage({ query = "", topic = "", page = 1, signal } = 
   if (query) url.searchParams.set("search", query);
   if (topic) url.searchParams.set("topic", topic);
   url.searchParams.set("page", String(Math.max(1, page)));
-  const response = await fetchWithTimeout(url, { signal });
+  const response = await fetchWithTimeout(url, { signal }, 12_000);
   if (!response.ok) throw new Error("The Project Gutenberg catalog did not respond.");
   const payload = await response.json();
   return (payload.results || []).map(gutenbergItemFromGutendex).filter((item) => item.gutenbergId);
+}
+
+const GUTENBERG_PAGE_SIZE = 25;
+
+function gutenbergCoverUrl(id) {
+  return `${GUTENBERG_ORIGIN}/cache/epub/${id}/pg${id}.cover.medium.jpg`;
+}
+
+export function gutenbergOpdsSearchUrl({ query = "", topic = "", page = 1 } = {}) {
+  const url = new URL("/ebooks/search.opds/", GUTENBERG_ORIGIN);
+  // "s." limits Gutenberg's search to subjects, the closest match to a topic.
+  const terms = topic ? `s.${topic}` : query;
+  if (terms) url.searchParams.set("query", terms);
+  url.searchParams.set("sort_order", "downloads");
+  const start = (Math.max(1, page) - 1) * GUTENBERG_PAGE_SIZE + 1;
+  if (start > 1) url.searchParams.set("start_index", String(start));
+  return url;
+}
+
+// Gutenberg's own OPDS search lists books as entries whose id is
+// /ebooks/<number>.opds and whose text content is the author; author, subject
+// and bookshelf groupings in the same feed are skipped.
+export function parseGutenbergSearchFeed(text) {
+  const document = xmlDocument(text);
+  return localElements(document, "entry").map((entry) => {
+    const id = nodeText(directLocalElement(entry, "id")).match(/\/ebooks\/(\d+)\.opds$/)?.[1];
+    if (!id) return null;
+    const author = nodeText(directLocalElement(entry, "content"));
+    return {
+      id: `gutenberg:${id}`,
+      gutenbergId: id,
+      source: "gutenberg",
+      sourceLabel: "Project Gutenberg",
+      title: cleanPublicationText(nodeText(directLocalElement(entry, "title"))) || `Project Gutenberg #${id}`,
+      author: author || "Project Gutenberg",
+      description: "A public-domain edition from Project Gutenberg.",
+      image: gutenbergCoverUrl(id),
+      sourceUrl: `${GUTENBERG_ORIGIN}/ebooks/${id}`,
+      downloadUrl: "",
+      categories: [],
+      language: "en",
+    };
+  }).filter(Boolean);
+}
+
+async function fetchGutenbergOpdsPage(search = {}) {
+  const response = await fetchWithTimeout(gutenbergOpdsSearchUrl(search), {
+    headers: { Accept: "application/atom+xml" },
+    signal: search.signal,
+  }, 20_000);
+  if (!response.ok) throw new Error("The Project Gutenberg catalog did not respond.");
+  return parseGutenbergSearchFeed(await response.text());
+}
+
+async function fetchGutenbergPage(search = {}) {
+  try {
+    return await fetchGutenbergOpdsPage(search);
+  } catch (error) {
+    if (search.signal?.aborted) throw error;
+    console.warn("[Hear library] Gutenberg search unavailable; trying Gutendex", error);
+    return fetchGutendexPage(search);
+  }
 }
 
 export async function fetchGutenbergCatalog({ query = "", topic = "", page = 1, signal, onProgress = () => {} } = {}) {
@@ -197,7 +259,7 @@ export async function fetchGutenbergCatalog({ query = "", topic = "", page = 1, 
   let completed = 0;
   const results = await Promise.allSettled(searches.map(async (search) => {
     try {
-      return await fetchGutendexPage({ ...search, page, signal });
+      return await fetchGutenbergPage({ ...search, page, signal });
     } finally {
       completed += 1;
       onProgress({ completed, total: searches.length });
@@ -467,17 +529,38 @@ function humanAuthorName(value) {
   return match ? `${match[2]} ${match[1]}` : text;
 }
 
-async function fetchGutenbergDetails(id, { signal } = {}) {
-  const response = await fetchWithTimeout(`${GUTENDEX_ORIGIN}/books/${id}/`, { signal });
-  if (!response.ok) throw new Error("The Project Gutenberg catalog could not open that edition.");
-  const item = gutenbergItemFromGutendex(await response.json());
+export function parseGutenbergBookFeed(text, id) {
+  const document = xmlDocument(text);
+  const entry = localElements(document, "entry")
+    .find((node) => nodeText(directLocalElement(node, "id")).startsWith(`urn:gutenberg:${id}:`))
+    || localElement(document, "entry");
+  if (!entry) throw new Error("The Project Gutenberg catalog could not open that edition.");
+  const authors = directLocalElements(entry, "author")
+    .map((author) => humanAuthorName(nodeText(directLocalElement(author, "name"))))
+    .filter(Boolean);
+  const summary = [...localElements(entry, "p")]
+    .map((node) => nodeText(node))
+    .find((value) => /^Summary:/i.test(value))
+    ?.replace(/^Summary:\s*/i, "")
+    .replace(/\s*\(This is an automatically generated summary\.\)\s*$/i, "");
+  const cover = localElements(entry, "link")
+    .find((link) => link.getAttribute("rel") === "http://opds-spec.org/image")?.getAttribute("href");
   return {
-    title: item.title,
-    author: item.author,
-    description: item.description,
-    image: item.image,
-    lang: item.language,
+    title: cleanPublicationText(nodeText(directLocalElement(entry, "title"))),
+    author: authors.join(", "),
+    description: cleanPublicationText(summary),
+    image: cover ? absoluteUrl(cover, GUTENBERG_ORIGIN) : gutenbergCoverUrl(id),
+    lang: nodeText(localElement(entry, "language"), "en").split("-")[0],
   };
+}
+
+async function fetchGutenbergDetails(id, { signal } = {}) {
+  const response = await fetchWithTimeout(`${GUTENBERG_ORIGIN}/ebooks/${id}.opds`, {
+    headers: { Accept: "application/atom+xml" },
+    signal,
+  }, 20_000);
+  if (!response.ok) throw new Error("The Project Gutenberg catalog could not open that edition.");
+  return parseGutenbergBookFeed(await response.text(), id);
 }
 
 function chapterHeading(value) {
@@ -631,14 +714,46 @@ export async function loadGutenbergWork(item, onStatus = () => {}, { signal } = 
   };
 }
 
+function isZipArchive(buffer) {
+  const bytes = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  return bytes.length === 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+}
+
+// Standard Ebooks answers an EPUB link with a "thank you for downloading" page
+// whose meta refresh points at the same file with a short-lived download token.
+// Follow that one hop (same origin only) to reach the archive itself.
+export function standardDownloadRedirect(html, baseUrl) {
+  const document = new DOMParser().parseFromString(html, "text/html");
+  const refresh = [...document.querySelectorAll("meta[http-equiv]")]
+    .find((meta) => meta.getAttribute("http-equiv").toLowerCase() === "refresh");
+  const target = refresh?.getAttribute("content")?.match(/url\s*=\s*['"]?([^'"\s]+)/i)?.[1];
+  if (!target) return "";
+  const url = new URL(target, baseUrl);
+  if (url.origin !== STANDARD_ORIGIN || !/\.epub$/i.test(url.pathname)) return "";
+  return url.href;
+}
+
+async function downloadStandardEpub(downloadUrl, { signal } = {}) {
+  let url = downloadUrl;
+  for (let hop = 0; hop < 2; hop += 1) {
+    const response = await fetchWithTimeout(url, { headers: { Accept: "application/epub+zip" }, signal }, 90_000);
+    if (!response.ok) throw new Error("The Standard Ebooks EPUB could not be downloaded.");
+    const buffer = await response.arrayBuffer();
+    if (isZipArchive(buffer)) return buffer;
+    const next = hop === 0 ? standardDownloadRedirect(decoder.decode(buffer), url) : "";
+    if (!next) break;
+    url = next;
+  }
+  throw new Error("Standard Ebooks sent a web page instead of the EPUB. Try again in a moment.");
+}
+
 export async function loadStandardWork(item, onStatus = () => {}, { signal, parse } = {}) {
   if (!item.downloadUrl) throw new Error("This Standard Ebooks title is not available as a downloadable EPUB.");
   if (typeof parse !== "function") throw new Error("The EPUB parser is unavailable.");
   onStatus("Downloading the Standard Ebooks edition");
-  const response = await fetchWithTimeout(item.downloadUrl, { headers: { Accept: "application/epub+zip" }, signal }, 90_000);
-  if (!response.ok) throw new Error("The Standard Ebooks EPUB could not be downloaded.");
+  const epub = await downloadStandardEpub(item.downloadUrl, { signal });
   onStatus("Finding chapters and reading order");
-  return parse(await response.arrayBuffer(), {
+  return parse(epub, {
     key: item.id,
     title: item.title,
     author: item.author,
