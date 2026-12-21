@@ -219,6 +219,9 @@ export class KittenWasm extends WorkerTtsBackend {
 // one model per language; Mini is one multilingual model. `dtype` is the ONNX
 // weight format, int8 (default) or int4.
 export const KITTEN2_MODEL_OPTIONS = ["KittenML/kitten-tts-2-nano", "KittenML/kitten-tts-2-mini", "KittenML/kitten-tts-2-pico"];
+// Part of the audio cache key: bump it when the text frontend changes, so
+// sentences spoken with the old phonemes are generated again.
+export const KITTEN2_VERSION = "2.0-misaki";
 
 export class Kitten2Wasm extends WorkerTtsBackend {
   constructor(callbacks, opts = {}) {
@@ -228,7 +231,7 @@ export class Kitten2Wasm extends WorkerTtsBackend {
       id: "kitten2-wasm",
       label: `Kitten 2 ${model.split("-").pop()} ${dtype}`,
       model,
-      version: "2.0",
+      version: KITTEN2_VERSION,
       device: "wasm",
       dtype,
       defaultVoice: opts.voice || "Edith",

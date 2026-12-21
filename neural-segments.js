@@ -19,6 +19,17 @@ export const PAUSES_MS = {
   clause: 90,
 };
 
+// Kitten TTS 2, read sentence by sentence, sounded rushed with these: inside
+// one passage the model itself pauses about 500 ms at a full stop and 250 ms
+// at a comma, and each sentence keeps only 45 ms of its tail and 25 ms of its
+// lead after trimSilence. These bring the gaps back to the model's own.
+export const KITTEN_PAUSES_MS = {
+  ...PAUSES_MS,
+  paragraph: 640,
+  sentence: 380,
+  clause: 200,
+};
+
 const SENTENCE_END = /[.!?…]["”’')\]]*$/;
 
 function splitForSynthesis(text, maxChars) {
@@ -44,14 +55,14 @@ function splitForSynthesis(text, maxChars) {
   return pieces;
 }
 
-function pauseBetween(segment, next) {
+function pauseBetween(segment, next, pauses) {
   if (!next) return 0;
-  if (segment.kind === "title") return PAUSES_MS.afterTitle;
-  if (next.kind === "heading") return PAUSES_MS.beforeHeading;
-  if (segment.kind === "heading") return PAUSES_MS.afterHeading;
-  if (next.lineBreakBefore) return PAUSES_MS.verseLine;
-  if (next.blockId !== segment.blockId) return PAUSES_MS.paragraph;
-  return segment.endsSentence ? PAUSES_MS.sentence : PAUSES_MS.clause;
+  if (segment.kind === "title") return pauses.afterTitle;
+  if (next.kind === "heading") return pauses.beforeHeading;
+  if (segment.kind === "heading") return pauses.afterHeading;
+  if (next.lineBreakBefore) return pauses.verseLine;
+  if (next.blockId !== segment.blockId) return pauses.paragraph;
+  return segment.endsSentence ? pauses.sentence : pauses.clause;
 }
 
 /**
@@ -59,7 +70,7 @@ function pauseBetween(segment, next) {
  * segments. Word ranges tile the chunks exactly so playback position maps
  * back onto the text.
  */
-export function createNeuralSegments(chunks, { mergeShort = true, maxChars = MAX_SEGMENT_CHARS } = {}) {
+export function createNeuralSegments(chunks, { mergeShort = true, maxChars = MAX_SEGMENT_CHARS, pauses = PAUSES_MS } = {}) {
   const segments = [];
   chunks.forEach((chunk, chunkIndex) => {
     const pieces = splitForSynthesis(chunk.text, maxChars);
@@ -101,7 +112,7 @@ export function createNeuralSegments(chunks, { mergeShort = true, maxChars = MAX
     });
   });
   segments.forEach((segment, index) => {
-    segment.pauseAfterMs = pauseBetween(segment, segments[index + 1]);
+    segment.pauseAfterMs = pauseBetween(segment, segments[index + 1], pauses);
   });
   return segments;
 }

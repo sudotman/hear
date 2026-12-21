@@ -4,12 +4,15 @@
 // `input_ids, style, speed -> waveform, durations`, the end token's frames cut,
 // 5 ms fades.
 //
-// Text frontend (prototype): the models were trained on misaki's English G2P
-// (lexicon, then CMUdict, then a small BART for unknown words). Here each word
-// is looked up in the repository's CMUdict-in-misaki-spelling
-// (g2p/cmu_misaki_us.json); anything else (unknown words, numbers) goes
-// through espeak-ng, mapped onto misaki's alphabet with the rules of misaki's
-// own EspeakFallback. Close to training, not identical.
+// Text frontend: the models were trained on misaki's English G2P (its gold
+// and silver lexicons, then CMUdict, then a small BART for unknown words), as
+// kittenml's frontend/english.py still does. Here: misaki's lexicon stage
+// (misaki-en.js, with g2p/misaki-us.json), then the model repository's
+// CMUdict-in-misaki-spelling (g2p/cmu_misaki_us.json), then espeak-ng in place
+// of the BART, mapped onto misaki's alphabet with the rules of misaki's own
+// EspeakFallback. Numbers also go to espeak. Close to training, not identical:
+// there is no part-of-speech tagger, so tag-dependent entries use their
+// default form.
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import wasmModuleUrl from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
@@ -17,6 +20,8 @@ import { phonemize } from "phonemizer";
 import { parseNpzVoices } from "./kitten-runtime.js";
 import { normalizeText } from "./kokoro-runtime.js";
 import { fetchModelFile } from "./model-fetch.js";
+import { finishPhonemes, MisakiLexicon, nextContext, START_CONTEXT } from "./misaki-en.js";
+import misakiLexiconUrl from "./g2p/misaki-us.json?url";
 
 const CACHE_NAME = "kitten2-cache";
 const END_TOKEN = 10;
@@ -64,6 +69,7 @@ export class Kitten2Runtime {
     this.weights = weights === "int4" ? "int4" : "int8";
     this.session = null;
     this.lexicon = null;
+    this.misaki = null;
     this.vocab = null;
     this.voices = null;
     this.config = null;
@@ -83,14 +89,17 @@ export class Kitten2Runtime {
     this.config = await this.file("config.json", "json");
     const english = this.config.languages.en;
     const modelFile = (english.model_files || {})[this.weights] || english.model_file;
-    const [vocab, lexicon, voices, model] = await Promise.all([
+    const [vocab, lexicon, misaki, voices, model] = await Promise.all([
       this.file(this.config.vocab || "vocab.json", "json"),
       this.file(`${this.config.g2p_dir || "g2p"}/cmu_misaki_us.json`, "json"),
+      fetchModelFile(new URL(misakiLexiconUrl, import.meta.url).href, { cacheName: CACHE_NAME, file: "misaki-us.json", onProgress: this.onProgress })
+        .then((buffer) => JSON.parse(new TextDecoder().decode(buffer))),
       this.file(english.voices).then(parseNpzVoices),
       this.file(modelFile),
     ]);
     this.vocab = new Map(Object.entries(vocab));
     this.lexicon = lexicon;
+    this.useMisaki(misaki);
     this.voices = voices;
     this.voiceKeys = Object.fromEntries((this.config.voices.en || []).map((voice) => [voice.name.toLowerCase(), voice.key]));
     this.onProgress?.({ status: "loading", file: modelFile, progress: null });
@@ -98,6 +107,14 @@ export class Kitten2Runtime {
     this.onProgress?.({ status: "ready", file: "", progress: 100 });
   }
 
+  useMisaki(data) {
+    this.misaki = new MisakiLexicon(data);
+    // An all-capitals word misaki does not know goes to CMUdict, not spelled.
+    this.misaki.fallbackKnows = (word) => Boolean(this.lookup(word));
+  }
+
+  // CMUdict, as kittenml's Fallback: the whole word, a possessive, or its
+  // hyphenated parts.
   lookup(word) {
     // A closing single quote ('abundance denial') is not part of the word.
     const lower = word.toLowerCase().replace(/’/g, "'").replace(/(?<!s)'+$/, "");
@@ -114,31 +131,40 @@ export class Kitten2Runtime {
     return null;
   }
 
+  async espeak(text) {
+    return espeakToMisaki((await phonemize(text, "en-us")).join(" "));
+  }
+
   async phonemes(text) {
     const pieces = normalizeText(String(text || "")).match(WORD) || [];
-    const out = [];
-    const unknown = [];
+    const items = [];
     for (const piece of pieces) {
-      if (/^\s+$/.test(piece)) out.push(" ");
-      else if (/^[;:,.!?—…"()“”«»]$/.test(piece)) out.push(punctuation(piece, out.at(-1)));
-      else if (/^[A-Za-z]/.test(piece)) {
-        const known = this.lookup(piece);
-        if (known) out.push(known);
-        else {
-          unknown.push(out.length);
-          out.push(piece);
-        }
-      } else if (/^\d/.test(piece)) {
-        unknown.push(out.length);
-        out.push(piece.replace(/,/g, ""));
+      if (/^\s+$/.test(piece)) items.push({ kind: "space", ps: " " });
+      else if (/^[;:,.!?—…"()“”«»]$/.test(piece)) {
+        const before = items.at(-1);
+        items.push({ kind: "punct", text: piece, ps: punctuation(piece, before ? before.ps ?? before.text : "") });
       }
+      else if (/^[A-Za-z]/.test(piece)) {
+        // misaki's lexicon first; context only picks a form, so a word it
+        // knows anywhere it knows everywhere.
+        if (this.misaki?.compound(piece) != null) items.push({ kind: "misaki", text: piece });
+        else items.push({ kind: "word", text: piece, ps: this.lookup(piece) });
+      } else if (/^\d/.test(piece)) items.push({ kind: "word", text: piece.replace(/,/g, ""), ps: null });
     }
-    // espeak for what the lexicon lacks, one call each (they are few).
-    await Promise.all(unknown.map(async (index) => {
-      const spoken = (await phonemize(out[index], "en-us")).join(" ");
-      out[index] = espeakToMisaki(spoken);
+    // espeak for what the lexicons lack, one call each (they are few).
+    await Promise.all(items.filter((item) => item.kind === "word" && !item.ps).map(async (item) => {
+      item.ps = await this.espeak(item.text);
     }));
-    let phonemes = out.join("").replace(/ +([;:,.!?…])/g, "$1").replace(/\s+/g, " ").trim();
+    // misaki reads right to left: "to", "the" and words at a pause take their
+    // form from the sound that follows.
+    let context = START_CONTEXT;
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "space") continue;
+      if (item.kind === "misaki") item.ps = finishPhonemes(this.misaki.compound(item.text, context));
+      context = nextContext(context, item.ps, item.text);
+    }
+    let phonemes = items.map((item) => item.ps).join("").replace(/ +([;:,.!?…])/g, "$1").replace(/\s+/g, " ").trim();
     if (this.config.phonemizer === "v2") for (const [pattern, replacement] of FOLD_EXTRA) phonemes = phonemes.replace(pattern, replacement);
     return phonemes;
   }

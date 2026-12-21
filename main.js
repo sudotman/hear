@@ -33,13 +33,13 @@ import { parseEpubInWorker } from "./epub-client.js";
 import { fetchWithTimeout, isAbortError } from "./fetch-utils.js";
 import { libraryRouteState, routeForWork, routeStateForWork } from "./route-utils.js";
 import { registerHearServiceWorker } from "./pwa.js";
-import { Kitten2Wasm, KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backends.js";
+import { KITTEN2_VERSION, Kitten2Wasm, KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backends.js";
 import { clearTtsCache, createAudioCacheKey, deleteTtsDatabase, getCachedAudio, getTtsCacheStats, putCachedAudio, requestPersistentStorage } from "./tts-cache.js";
 import { clearAllModelCaches, deleteCacheEntry, getModelCacheEntries } from "./model-cache.js";
 import { coverProxyPath } from "./cover-policy.js";
 import { countWords, locateSentence, segmentNarrationSentences } from "./narration-text.js";
 import { NeuralPlayer } from "./neural-player.js";
-import { createNeuralSegments } from "./neural-segments.js";
+import { KITTEN_PAUSES_MS, PAUSES_MS, createNeuralSegments } from "./neural-segments.js";
 import {
   doiFromArticleUrl,
   looksLikeArticleUrl,
@@ -1752,9 +1752,11 @@ function createSpeechChunks(article) {
 }
 
 function rebuildNeuralSegments(word = state.chunks[state.currentIndex]?.startWord || 0) {
+  const kitten = state.backendPreference === "kitten";
   state.neuralSegments = createNeuralSegments(state.chunks, {
     // Kitten runs sentences together when given several at once.
-    mergeShort: state.backendPreference !== "kitten",
+    mergeShort: !kitten,
+    pauses: kitten ? KITTEN_PAUSES_MS : PAUSES_MS,
   });
   neuralPlayer.load(state.neuralSegments, word);
 }
@@ -2602,7 +2604,7 @@ function selectedNeuralCacheConfig() {
   }
   if (state.backendPreference === "kitten") {
     return {
-      identity: { model: `${state.kittenModel}@${isKitten2(state.kittenModel) ? "2.0" : "0.8"}`, dtype: state.kittenDtype },
+      identity: { model: `${state.kittenModel}@${isKitten2(state.kittenModel) ? KITTEN2_VERSION : "0.8"}`, dtype: state.kittenDtype },
       voice: state.kittenVoice,
     };
   }

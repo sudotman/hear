@@ -14,7 +14,7 @@ const mainGzipBytes = gzipSync(readFileSync(mainScript.path)).byteLength;
 if (mainGzipBytes > 46 * 1024) throw new Error(`Initial JavaScript grew to ${(mainGzipBytes / 1024).toFixed(1)} KB gzip (46 KB budget).`);
 
 const eagerHtml = readFileSync(new URL("../dist/index.html", import.meta.url), "utf8");
-const lazyAssets = assets.filter((asset) => /(?:tts-worker|kitten-runtime|phonemizer|kokoro|ort-wasm)/.test(asset.name));
+const lazyAssets = assets.filter((asset) => /(?:tts-worker|kitten-runtime|misaki|phonemizer|kokoro|ort-wasm)/.test(asset.name));
 for (const asset of lazyAssets) {
   if (eagerHtml.includes(asset.name)) throw new Error(`Neural runtime ${asset.name} is eagerly referenced by index.html.`);
 }

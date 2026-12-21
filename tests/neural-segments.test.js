@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAUSES_MS, createNeuralSegments } from "../neural-segments.js";
+import { KITTEN_PAUSES_MS, PAUSES_MS, createNeuralSegments } from "../neural-segments.js";
 import { countWords } from "../narration-text.js";
 
 function chunksFrom(entries) {
@@ -40,6 +40,20 @@ describe("createNeuralSegments", () => {
       PAUSES_MS.afterHeading,
       0,
     ]);
+  });
+
+  it("gives Kitten longer pauses between sentences, clauses and paragraphs", () => {
+    const long = `${"The committee reviewed every proposal carefully, ".repeat(6)}and then it adjourned.`;
+    const chunks = chunksFrom([
+      [long, "p1"],
+      ["Second sentence of the opening paragraph follows.", "p1"],
+      ["A new paragraph begins here.", "p2"],
+    ]);
+    const pauses = createNeuralSegments(chunks, { mergeShort: false, pauses: KITTEN_PAUSES_MS }).map((segment) => segment.pauseAfterMs);
+    expect(pauses).toEqual([KITTEN_PAUSES_MS.clause, KITTEN_PAUSES_MS.sentence, KITTEN_PAUSES_MS.paragraph, 0]);
+    expect(KITTEN_PAUSES_MS.sentence).toBeGreaterThan(PAUSES_MS.sentence);
+    expect(KITTEN_PAUSES_MS.clause).toBeGreaterThan(PAUSES_MS.clause);
+    expect(KITTEN_PAUSES_MS.paragraph).toBeGreaterThan(KITTEN_PAUSES_MS.sentence);
   });
 
   it("merges very short sentences only when allowed and within a paragraph", () => {
