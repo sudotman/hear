@@ -74,40 +74,6 @@ function absoluteUrl(href, origin) {
   return new URL(href, origin).href;
 }
 
-function parseStandardEntries(text) {
-  const document = xmlDocument(text);
-  return localElements(document, "entry").map((entry) => {
-    const links = localElements(entry, "link");
-    const compatibleEpub = links.find((link) => (
-      /(?:enclosure|acquisition\/open-access)$/i.test(link.getAttribute("rel") || "") &&
-      link.getAttribute("type") === "application/epub+zip" &&
-      !/advanced/i.test(link.getAttribute("title") || "")
-    ));
-    const alternate = links.find((link) => link.getAttribute("rel") === "alternate");
-    const thumbnail = localElement(entry, "thumbnail");
-    const thumbnailLink = links.find((link) => /image\/thumbnail$/i.test(link.getAttribute("rel") || ""));
-    const author = directLocalElement(entry, "author");
-    const sourceUrl = absoluteUrl(nodeText(directLocalElement(entry, "id")), STANDARD_ORIGIN);
-    const categories = localElements(entry, "category")
-      .map((category) => category.getAttribute("term"))
-      .filter(Boolean);
-
-    return {
-      id: `standard:${sourceUrl.replace(`${STANDARD_ORIGIN}/ebooks/`, "")}`,
-      source: "standard",
-      sourceLabel: "Standard Ebooks",
-      title: nodeText(directLocalElement(entry, "title"), "Untitled"),
-      author: nodeText(directLocalElement(author, "name"), "Unknown author"),
-      description: nodeText(directLocalElement(entry, "summary"), "A carefully produced public-domain edition."),
-      image: absoluteUrl(thumbnail?.getAttribute("url") || thumbnailLink?.getAttribute("href"), STANDARD_ORIGIN),
-      sourceUrl: absoluteUrl(alternate?.getAttribute("href") || sourceUrl, STANDARD_ORIGIN),
-      downloadUrl: absoluteUrl(compatibleEpub?.getAttribute("href"), STANDARD_ORIGIN),
-      categories,
-      language: nodeText(localElement(entry, "language"), "en"),
-    };
-  }).filter((item) => item.downloadUrl);
-}
-
 export function gutenbergItemFromGutendex(book) {
   const id = String(book?.id || "");
   const authors = (book?.authors || []).map((author) => humanAuthorName(author.name)).filter(Boolean);
@@ -129,20 +95,8 @@ export function gutenbergItemFromGutendex(book) {
 
 export async function fetchStandardCatalog({ query = "", topic = "", page = 1, limit = 18, signal } = {}) {
   const cleanQuery = query.trim();
-  if (cleanQuery) {
-    const feedUrl = new URL("/feeds/opds/all", STANDARD_ORIGIN);
-    feedUrl.searchParams.set("query", cleanQuery);
-    feedUrl.searchParams.set("per-page", String(limit));
-    feedUrl.searchParams.set("page", String(page));
-    const feedResponse = await fetchWithTimeout(feedUrl, {
-      headers: { Accept: "application/atom+xml;profile=opds-catalog" },
-      signal,
-    });
-    if (!feedResponse.ok) throw new Error("Standard Ebooks did not respond.");
-    const feedText = await feedResponse.text();
-    if (/<feed[\s>]/i.test(feedText)) return parseStandardEntries(feedText);
-  }
-
+  // Searching reads the website's own results: the OPDS search feed is only
+  // for Standard Ebooks' patrons (it answers 401).
   const proxyPath = topic ? standardCatalogProxyPath({ topic, page, limit }) : "";
   const url = proxyPath ? new URL(proxyPath, location.origin) : new URL("/ebooks", STANDARD_ORIGIN);
   if (cleanQuery) url.searchParams.set("query", cleanQuery);
@@ -481,13 +435,16 @@ export function parseEpubFiles(files, options = {}) {
     || [...items.values()].find((item) => item.properties.split(/\s+/).includes("cover-image"));
   const image = coverItem ? bytesToDataUrl(files[coverItem.path], coverItem.mediaType) : (options.image || "");
 
+  let spineItems = directLocalElements(spine, "itemref")
+    .filter((itemref) => itemref.getAttribute("linear") !== "no")
+    .map((itemref) => items.get(itemref.getAttribute("idref")))
+    .filter((item) => item && item !== navItem && /xhtml|html/.test(item.mediaType))
+    .map((item) => ({ ...item, title: titles.get(item.path) || "" }));
+  // A source whose EPUBs have quirks of their own can reorder or drop items.
+  if (options.arrangeSpine) spineItems = options.arrangeSpine(spineItems);
   const chapters = [];
-  for (const itemref of directLocalElements(spine, "itemref")) {
-    if (itemref.getAttribute("linear") === "no") continue;
-    const item = items.get(itemref.getAttribute("idref"));
-    if (!item || item === navItem || !/xhtml|html/.test(item.mediaType)) continue;
-    const chapterTitle = titles.get(item.path) || "";
-    const itemChapters = extractEpubChapter(files, item, chapterTitle, chapters.length + 1, titles);
+  for (const item of spineItems) {
+    const itemChapters = extractEpubChapter(files, item, item.title, chapters.length + 1, titles);
     chapters.push(...itemChapters);
   }
   if (!chapters.length) throw new Error("This EPUB does not contain readable chapters.");
@@ -819,6 +776,18 @@ export async function getCachedWork(key) {
       const image = coverRequest.result?.image;
       resolve(image && !record.work.image ? { ...record.work, image } : record.work);
     };
+    transaction.onerror = () => { database.close(); reject(transaction.error); };
+  });
+}
+
+// Which works are on this device, without reading them.
+export async function getCachedWorkKeys() {
+  if (!("indexedDB" in window)) return new Set();
+  const database = await openCache();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(WORK_STORE, "readonly");
+    const request = transaction.objectStore(WORK_STORE).getAllKeys();
+    transaction.oncomplete = () => { database.close(); resolve(new Set(request.result)); };
     transaction.onerror = () => { database.close(); reject(transaction.error); };
   });
 }

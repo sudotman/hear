@@ -64,9 +64,14 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M8.6 16.2a4.8 4.8 0 0 1 6.2-.5M5.2 12.6a9.6 9.6 0 0 1 4-2.3m5.5-.1a9.6 9.6 0 0 1 4.1 2.4M2 9a14.4 14.4 0 0 1 3.6-2.5m4.6-1.4A14.4 14.4 0 0 1 22 9M12 19.5h.01" /></svg>
           <span>Offline</span>
         </span>
-        <button class="header-link" id="library-button" type="button" hidden>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M10 4v16M15 5l4 15" /></svg>
-          <span>Library</span>
+        <button class="header-link" id="library-button" type="button" aria-label="Browse" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+          <span class="label-wide">Browse</span>
+        </button>
+        <button class="header-link" id="saved-button" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5h10v15l-5-3.6-5 3.6z" /></svg>
+          <span class="label-long">My library</span><span class="label-short">Library</span>
+          <span class="count" id="saved-count" hidden>0</span>
         </button>
         <button class="header-link" id="import-button" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 14v5h14v-5" /></svg>
@@ -87,9 +92,9 @@
       <section class="library-view" id="start-view" aria-labelledby="start-title">
         <div class="library-hero">
           <div class="library-hero-inner">
-            <h1 id="start-title">Books and articles, spoken.</h1>
+            <h1 id="start-title">You can hear everything.</h1>
             <p class="start-deck">
-              Find a public-domain book, open an article or research paper from the web, or bring your own EPUB or PDF.
+              Find a free book, open an article or research paper from the web, or bring your own EPUB or PDF.
             </p>
             <p class="start-note">private, free, open source &lt;3</p>
 
@@ -100,24 +105,35 @@
               </div>
 
               <form class="catalog-search" id="catalog-search" role="search">
-                <label class="sr-only" id="catalog-search-label" for="catalog-query">Search public-domain books</label>
+                <label class="sr-only" id="catalog-search-label" for="catalog-query">Search free books</label>
                 <input id="catalog-query" type="search" autocomplete="off" spellcheck="false" placeholder="Title, author, or subject" required />
-                <button type="submit" id="catalog-submit" aria-label="Search public-domain books">
+                <button type="submit" id="catalog-submit" aria-label="Search free books">
                   <span id="catalog-submit-label">Search</span>
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" /></svg>
                 </button>
               </form>
 
               <div class="discovery-note">
-                <p id="discovery-hint" data-books="Searches Standard Ebooks and Project Gutenberg.">Searches Standard Ebooks and Project Gutenberg.</p>
+                <p id="discovery-hint" data-books="Searches Standard Ebooks, Project Gutenberg, Wikisource, and OpenStax.">Searches Standard Ebooks, Project Gutenberg, Wikisource, and OpenStax.</p>
                 <button type="button" class="text-link" id="setup-button" hidden>Set up the share shortcut</button>
                 <button type="button" class="text-link" id="paste-share">Paste a shared article</button>
               </div>
             </div>
 
             <aside class="continue-listening" id="continue-listening" aria-labelledby="continue-title" hidden>
-              <h2 id="continue-title">Continue listening</h2>
+              <div class="shelf-head">
+                <h2 id="continue-title">Continue listening</h2>
+                <button type="button" class="text-link" data-open-library>All of My library</button>
+              </div>
               <div class="continue-list" id="continue-list"></div>
+            </aside>
+
+            <aside class="continue-listening" id="saved-later" aria-labelledby="saved-later-title" hidden>
+              <div class="shelf-head">
+                <h2 id="saved-later-title">Saved for later</h2>
+                <button type="button" class="text-link" data-open-library>Save more</button>
+              </div>
+              <div class="continue-list" id="saved-later-list"></div>
             </aside>
 
             <aside class="continue-listening inbox" id="inbox" aria-labelledby="inbox-title" hidden>
@@ -151,7 +167,8 @@
               <button type="button" data-source="collection" aria-pressed="false" id="collection-source" hidden><span class="label-long" id="collection-source-label">Satyam’s collection</span><span class="label-short">Satyam’s</span></button>
               <button type="button" data-source="standard" aria-pressed="false" aria-label="Standard Ebooks"><span class="label-long">Standard Ebooks</span><span class="label-short">Standard</span></button>
               <button type="button" data-source="gutenberg" aria-pressed="false">Gutenberg</button>
-              <button type="button" data-source="saved" aria-pressed="false" aria-label="My library"><span class="label-long">My library</span><span class="label-short">Saved</span> <span class="count" id="saved-count">0</span></button>
+              <button type="button" data-source="wikisource" aria-pressed="false">Wikisource</button>
+              <button type="button" data-source="openstax" aria-pressed="false"><span class="label-long">OpenStax textbooks</span><span class="label-short">OpenStax</span></button>
             </div>
           </div>
           <div class="catalog-status-row">
@@ -167,8 +184,58 @@
 
         <footer class="library-footer">
           <p>Voice generation, EPUB and PDF reading, your library, and your progress all stay on this device.</p>
-          <p>Every article stays attributed and linked to its publisher. Books remain linked to <a href="https://standardebooks.org/" target="_blank" rel="noreferrer">Standard Ebooks</a>, <a href="https://www.gutenberg.org/" target="_blank" rel="noreferrer">Project Gutenberg</a>, and <a href="https://shelf.satyam.lol/" target="_blank" rel="noreferrer" id="footer-collection-link">Satyam’s collection</a>.</p>
+          <p>Every article stays attributed and linked to its publisher. Books remain linked to <a href="https://standardebooks.org/" target="_blank" rel="noreferrer">Standard Ebooks</a>, <a href="https://www.gutenberg.org/" target="_blank" rel="noreferrer">Project Gutenberg</a>, <a href="https://en.wikisource.org/" target="_blank" rel="noreferrer">Wikisource</a>, <a href="https://openstax.org/" target="_blank" rel="noreferrer">OpenStax</a>, and <a href="https://shelf.satyam.lol/" target="_blank" rel="noreferrer" id="footer-collection-link">Satyam’s collection</a>.</p>
         </footer>
+      </section>
+
+      <section class="saved-view" id="saved-view" aria-labelledby="saved-title" hidden>
+        <header class="saved-head">
+          <h1 id="saved-title">My library</h1>
+          <p id="saved-summary" role="status"></p>
+        </header>
+
+        <div class="saved-add">
+          <form class="catalog-search" id="save-form" role="search">
+            <label class="sr-only" for="save-query">Paste links to save, or search Wikipedia</label>
+            <input id="save-query" type="search" autocomplete="off" spellcheck="false" placeholder="Paste links, or search Wikipedia" required />
+            <button type="submit" aria-label="Find or save">
+              <span>Add</span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+          </form>
+          <p class="saved-hint" id="save-status" role="status" data-empty="Articles, papers and book pages all work. Paste several links at once to save them together."></p>
+          <ul class="saved-list save-results" id="save-results" aria-label="Wikipedia results"></ul>
+        </div>
+
+        <section class="save-queue" id="save-queue" aria-labelledby="save-queue-title" hidden>
+          <h2 id="save-queue-title">Saving</h2>
+          <ul class="inbox-list" id="save-queue-list"></ul>
+        </section>
+
+        <div class="saved-controls" id="saved-controls" hidden>
+          <div class="chips" id="saved-filters" role="group" aria-label="Show">
+            <button type="button" data-filter="all" aria-pressed="true">All <span class="count"></span></button>
+            <button type="button" data-filter="articles" aria-pressed="false">Articles <span class="count"></span></button>
+            <button type="button" data-filter="books" aria-pressed="false">Books <span class="count"></span></button>
+            <button type="button" data-filter="started" aria-pressed="false">In progress <span class="count"></span></button>
+            <button type="button" data-filter="new" aria-pressed="false">Not started <span class="count"></span></button>
+            <button type="button" data-filter="finished" aria-pressed="false">Finished <span class="count"></span></button>
+          </div>
+          <div class="saved-tools">
+            <label hidden><span class="sr-only">Find in My library</span><input id="saved-find" type="search" autocomplete="off" spellcheck="false" placeholder="Find a title or author" /></label>
+            <label><span class="sr-only">Sort by</span>
+              <select id="saved-sort">
+                <option value="added">Recently added</option>
+                <option value="played">Recently played</option>
+                <option value="title">Title</option>
+                <option value="shortest">Shortest first</option>
+                <option value="longest">Longest first</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <ul class="saved-list" id="saved-list" aria-label="Saved works"></ul>
+        <p class="saved-empty" id="saved-empty" hidden></p>
       </section>
 
       <section class="reader" id="reader" hidden>
@@ -264,6 +331,10 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9" /></svg>
           <span class="player-option-label">Chapters</span>
         </button>
+        <button class="player-option sleep-button" id="sleep-button" type="button" aria-label="Sleep timer" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7" /><path d="M12 9.5v4l2.6 1.8M9.5 3.5h5" /></svg>
+          <span id="sleep-label" hidden></span>
+        </button>
         <button class="player-option rate-button" id="rate-button" type="button" aria-label="Change playback speed">1×</button>
         <button class="player-option voice-button" id="voice-button" type="button" aria-label="Voice and playback settings">
           <span class="voice-orb" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -286,6 +357,32 @@
         </button>
       </header>
       <nav class="chapter-list" id="chapter-list" aria-label="Chapters"></nav>
+    </dialog>
+
+    <dialog class="sheet sheet-compact" id="sleep-sheet" aria-labelledby="sleep-sheet-title">
+      <header class="sheet-head">
+        <div>
+          <h2 tabindex="-1" autofocus id="sleep-sheet-title">Sleep timer</h2>
+        </div>
+        <button class="sheet-close" type="button" data-close-dialog aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <div class="sleep-running" id="sleep-running" hidden>
+        <p id="sleep-status"></p>
+        <button class="button button-quiet" id="sleep-extend" type="button">5 more minutes</button>
+        <button class="button button-quiet" id="sleep-off" type="button">Turn off</button>
+      </div>
+      <p class="sheet-lede">Hear stops and keeps your place. The clock pauses when you do.</p>
+      <div class="sleep-options" id="sleep-options" role="group" aria-label="Stop after">
+        <button type="button" data-sleep="5">5 min</button>
+        <button type="button" data-sleep="10">10 min</button>
+        <button type="button" data-sleep="15">15 min</button>
+        <button type="button" data-sleep="30">30 min</button>
+        <button type="button" data-sleep="45">45 min</button>
+        <button type="button" data-sleep="60">1 hour</button>
+        <button type="button" data-sleep="chapter">End of chapter</button>
+      </div>
     </dialog>
 
     <dialog class="sheet" id="voice-sheet" aria-labelledby="voice-sheet-title">

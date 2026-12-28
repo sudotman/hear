@@ -80,3 +80,16 @@ export function locateSentence(blockText, sentence, from = 0) {
 export function countWords(text) {
   return String(text || "").match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length || 1;
 }
+
+// Web text without citation markers and the gaps they leave.
+export function cleanText(value) {
+  return String(value || "")
+    .replace(/\[[\d\s,–—-]+\]/g, "")
+    .replace(/\[(?:citation needed|clarification needed|when\?|where\?|who\?)\]/gi, "")
+    // Brackets emptied by removing pronunciation guides: "( , )", "(UK: , US: )".
+    .replace(/\s*\((?:\s*[\p{L}.]+\s*:)?(?:\s*[,;]\s*(?:[\p{L}.]+\s*:)?)*\s*\)/gu, "")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/[\t\n\r ]+/g, " ")
+    .replace(/\s+([’'])\s+/g, "$1")
+    .trim();
+}

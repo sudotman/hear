@@ -101,7 +101,7 @@ self.addEventListener("fetch", (event) => {
       event.respondWith(networkFirst(request, PAGE_CACHE));
       return;
     }
-    if (path === "article" || path === "recover" || path === "sw.js") return;
+    if (path === "article" || path === "library" || path === "recover" || path === "sw.js") return;
     if (ALL_URLS.has(url.href) || CORE_URLS.has(url.href) || !HEAR_BUILD) {
       event.respondWith(cacheFirst(request, /\/assets\//.test(url.pathname) ? ASSET_CACHE : SHELL_CACHE));
     }
@@ -109,7 +109,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Article and book artwork, so library covers still show offline.
-  if (request.destination === "image" && /(^|\.)wikimedia\.org$|(^|\.)gutenberg\.org$|(^|\.)standardebooks\.org$/.test(url.hostname)) {
+  if (request.destination === "image" && /(^|\.)wikimedia\.org$|(^|\.)gutenberg\.org$|(^|\.)standardebooks\.org$|^assets\.openstax\.org$/.test(url.hostname)) {
     event.respondWith(cacheFirst(request, IMAGE_CACHE, { trim: true }));
   }
 });

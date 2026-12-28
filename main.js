@@ -5,6 +5,7 @@ import {
   fetchStandardItemFromSlug,
   getCachedCover,
   getCachedWork,
+  getCachedWorkKeys,
   loadGutenbergWork,
   loadStandardWork,
   removeCachedWork,
@@ -31,13 +32,14 @@ import {
 import { collectionCatalogUrl, isCollectionAssetUrl } from "./collection-config.js";
 import { parseEpubInWorker } from "./epub-client.js";
 import { fetchWithTimeout, isAbortError } from "./fetch-utils.js";
-import { libraryRouteState, routeForWork, routeStateForWork } from "./route-utils.js";
+import { bookFromUrl, isBookId, libraryRouteState, routeForWork, routeStateForWork, savedRouteState } from "./route-utils.js";
+import { formatBytes, formatDuration, formatTime } from "./format.js";
+import { createSleepTimer, sleepLabel } from "./sleep-timer.js";
 import { registerHearServiceWorker } from "./pwa.js";
 import { KITTEN2_VERSION, Kitten2Wasm, KokoroWebGPU, KokoroWasm, KittenWasm } from "./tts-backends.js";
-import { clearTtsCache, createAudioCacheKey, deleteTtsDatabase, getCachedAudio, getTtsCacheStats, putCachedAudio, requestPersistentStorage } from "./tts-cache.js";
-import { clearAllModelCaches, deleteCacheEntry, getModelCacheEntries } from "./model-cache.js";
+import { createAudioCacheKey, getCachedAudio, putCachedAudio, requestPersistentStorage } from "./tts-cache.js";
 import { coverProxyPath } from "./cover-policy.js";
-import { countWords, locateSentence, segmentNarrationSentences } from "./narration-text.js";
+import { cleanText, countWords, locateSentence, segmentNarrationSentences } from "./narration-text.js";
 import { NeuralPlayer } from "./neural-player.js";
 import { KITTEN_PAUSES_MS, PAUSES_MS, createNeuralSegments } from "./neural-segments.js";
 import {
@@ -51,14 +53,20 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 // The collection's catalog, loader, and shelf rendering stay out of the
 // initial bundle.
+const loadArticleBlocks = () => import("./article-blocks.js");
 const loadCollectionModule = () => import("./collection.js");
+const loadOpenLibraryModule = () => import("./open-library.js");
+// Sources whose catalogue and downloads live in open-library.js.
+const OPEN_LIBRARIES = { wikisource: "Wikisource", openstax: "OpenStax" };
 
 const elements = {
   siteHeader: $(".site-header"),
   startView: $("#start-view"),
+  savedView: $("#saved-view"),
   reader: $("#reader"),
   brandLink: $("#brand-link"),
   libraryButton: $("#library-button"),
+  savedButton: $("#saved-button"),
   importButton: $("#import-button"),
   documentInput: $("#document-input"),
   catalogSearch: $("#catalog-search"),
@@ -81,6 +89,8 @@ const elements = {
   loadMore: $("#load-more"),
   continueListening: $("#continue-listening"),
   continueList: $("#continue-list"),
+  savedLater: $("#saved-later"),
+  savedLaterList: $("#saved-later-list"),
   headerSearch: $("#header-search"),
   headerQuery: $("#header-query"),
   articleTitle: $("#article-title"),
@@ -119,6 +129,12 @@ const elements = {
   miniCover: $("#mini-cover"),
   miniCoverImage: $("#mini-cover-image"),
   rateButton: $("#rate-button"),
+  sleepButton: $("#sleep-button"),
+  sleepLabel: $("#sleep-label"),
+  sleepSheet: $("#sleep-sheet"),
+  sleepStatus: $("#sleep-status"),
+  sleepOptions: $("#sleep-options"),
+  sleepRunning: $("#sleep-running"),
   voiceButton: $("#voice-button"),
   voiceName: $("#voice-name"),
   voiceType: $("#voice-type"),
@@ -201,8 +217,10 @@ const CATALOG_TOPICS = {
 };
 // When one title turns up in several sources, keep the best edition, and nudge
 // the owner's own collection up search results.
-const EDITION_PRIORITY = { collection: 2, standard: 1 };
+const EDITION_PRIORITY = { collection: 3, standard: 2, wikisource: 1 };
 const SEARCH_SOURCE_BONUS = { collection: 40, standard: 12 };
+// The library lives in localStorage; this keeps it well inside its 5 MB.
+const MAX_LIBRARY_ENTRIES = 500;
 const TTS_APP_VERSION = "2026.08.06";
 const NATURAL_VOICES = {
   af_heart: { name: "Heart", note: "Warm and balanced — the strongest all-round choice." },
@@ -211,98 +229,6 @@ const NATURAL_VOICES = {
   bm_fable: { name: "Fable", note: "Characterful; suits storytelling." },
   am_michael: { name: "Michael", note: "Steady, lower narration." },
 };
-const EXCLUDED_SECTIONS = new Set([
-  "see also",
-  "notes",
-  "footnotes",
-  "citations",
-  "references",
-  "sources",
-  "bibliography",
-  "works cited",
-  "further reading",
-  "external links",
-  "general references",
-  "related articles",
-  // French
-  "voir aussi",
-  "notes et références",
-  "références",
-  "bibliographie",
-  "articles connexes",
-  "liens externes",
-  // Spanish
-  "véase también",
-  "notas",
-  "referencias",
-  "bibliografía",
-  "enlaces externos",
-  "otras lecturas",
-  // Portuguese
-  "ver também",
-  "referências",
-  "ligações externas",
-  "leitura adicional",
-  // German
-  "siehe auch",
-  "anmerkungen",
-  "einzelnachweise",
-  "literatur",
-  "weblinks",
-  // Italian
-  "voci correlate",
-  "note",
-  "collegamenti esterni",
-  // Dutch and Swedish
-  "zie ook",
-  "noten",
-  "referenties",
-  "externe links",
-  "se även",
-  "referenser",
-  "källor",
-  "externa länkar",
-  "vidare läsning",
-  // Polish and Russian
-  "zobacz też",
-  "uwagi",
-  "przypisy",
-  "linki zewnętrzne",
-  "см также",
-  "примечания",
-  "источники",
-  "литература",
-  "ссылки",
-  // Hindi, Japanese, Chinese, Korean, and Arabic
-  "इन्हें भी देखें",
-  "टिप्पणी",
-  "सन्दर्भ",
-  "संदर्भ",
-  "बाहरी कड़ियाँ",
-  "脚注",
-  "注釈",
-  "出典",
-  "参考文献",
-  "関連項目",
-  "外部リンク",
-  "参见",
-  "參見",
-  "注释",
-  "註釋",
-  "參考文獻",
-  "外部链接",
-  "外部連結",
-  "같이 보기",
-  "각주",
-  "참고 문헌",
-  "외부 링크",
-  "انظر أيضًا",
-  "ملاحظات",
-  "مراجع",
-  "المراجع",
-  "وصلات خارجية",
-]);
-
 const rawBackendPreference = localStorage.getItem(`${STORAGE_PREFIX}tts-backend`);
 // Migrate legacy "auto" (unreliable WebGPU benchmark) to explicit choice.
 // Fresh installs default to "system" (instant, no download) per #4.
@@ -398,7 +324,19 @@ const state = {
   jumpVisibilityFrame: null,
 };
 
+let libraryViewPromise = null;
 const neuralPlayer = createNeuralPlayer();
+const sleepTimer = createSleepTimer({
+  isActive: () => state.playback === "playing",
+  onExpire: () => {
+    if (state.engine === "neural") neuralPlayer.pause();
+    else stopSpeech("paused");
+    savePosition();
+    showToast("Sleep timer finished. Press play to carry on.");
+  },
+  onFade: (volume) => { elements.mediaAudio.volume = volume; },
+  onChange: renderSleepTimer,
+});
 
 function readStoredJson(key, fallback) {
   try {
@@ -419,7 +357,15 @@ function progressEntries() {
   return entries && typeof entries === "object" ? entries : {};
 }
 
-function workLibraryEntry(work) {
+function writeLibrary(entries) {
+  try {
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries.slice(0, MAX_LIBRARY_ENTRIES)));
+  } catch {
+    showToast("This browser is out of space, so My library couldn’t be updated.");
+  }
+}
+
+function workLibraryEntry(work, previous) {
   return {
     key: work.key,
     kind: work.kind,
@@ -434,19 +380,95 @@ function workLibraryEntry(work) {
     image: work.image?.startsWith("data:") ? (work.catalogItem?.image || "") : work.image,
     lang: work.lang,
     catalogItem: work.catalogItem || null,
-    savedAt: Date.now(),
+    words: work.blocks?.reduce((sum, block) => sum + wordCount(block.text), 0) || 0,
+    // When it joined the library; opening it again doesn't move it.
+    savedAt: previous?.savedAt || Date.now(),
   };
 }
 
 function rememberWork(work) {
-  const entry = workLibraryEntry(work);
-  const entries = libraryEntries().filter((item) => item.key !== work.key);
-  entries.unshift(entry);
-  localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries.slice(0, 80)));
+  const entries = libraryEntries();
+  const previous = entries.find((item) => item.key === work.key);
+  writeLibrary([workLibraryEntry(work, previous), ...entries.filter((item) => item !== previous)]);
   if (work.image?.startsWith("data:")) state.libraryCoverCache.set(work.key, work.image);
   else state.libraryCoverCache.delete(work.key);
-  elements.savedCount.textContent = String(Math.min(80, entries.length));
+  refreshLibraryViews();
+}
+
+// Everything on the page that shows the library: counts, the start page's
+// shelves, Save buttons, and My library once it has been opened.
+function refreshLibraryViews() {
   updateContinueListening();
+  if (libraryViewPromise) {
+    libraryViewPromise.then((view) => { view.render(); view.syncSaveButtons(); });
+  } else {
+    const saved = new Set(libraryEntries().map((entry) => entry.key));
+    $$("[data-save-key]").forEach((button) => setSaveButton(button, saved.has(button.dataset.saveKey) ? "saved" : "none"));
+  }
+}
+
+function removeWork(item) {
+  const entries = libraryEntries();
+  const progress = progressEntries();
+  const place = progress[item.key];
+  delete progress[item.key];
+  writeLibrary(entries.filter((entry) => entry.key !== item.key));
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+  state.libraryCoverCache.delete(item.key);
+  refreshLibraryViews();
+  const removed = getCachedWork(item.key).catch(() => null).then(async (work) => {
+    await removeCachedWork(item.key).catch(() => {});
+    return work;
+  });
+  showToast(`${item.title} removed from My library`, {
+    label: "Undo",
+    run: async () => {
+      const work = await removed;
+      if (work) await cacheWork(work).catch(() => {});
+      const current = libraryEntries().filter((entry) => entry.key !== item.key);
+      const entry = entries.find((candidate) => candidate.key === item.key);
+      if (entry) writeLibrary([entry, ...current]);
+      if (place) localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...progressEntries(), [item.key]: place }));
+      refreshLibraryViews();
+    },
+  });
+}
+
+const SAVE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="save-outline" d="M7 4.5h10v15l-5-3.6-5 3.6z" /></svg>';
+
+function setSaveButton(button, saveState) {
+  if (button.dataset.saveState === saveState) return;
+  button.dataset.saveState = saveState;
+  const { title } = button.saveItem;
+  button.setAttribute("aria-label", saveState === "saved"
+    ? `${title} is in My library. Remove it`
+    : saveState === "saving" ? `Saving ${title}` : `Save ${title} to My library`);
+  button.setAttribute("aria-pressed", String(saveState === "saved"));
+  const label = $("span", button);
+  if (label) label.textContent = { saved: "Saved", saving: "Saving…", none: "Save" }[saveState];
+}
+
+// Saves a work without opening it; pressed again, takes it back out.
+function createSaveButton(item, { labelled = false } = {}) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = labelled ? "save-button save-button-labelled" : "save-button";
+  button.innerHTML = labelled ? `${SAVE_ICON}<span></span>` : SAVE_ICON;
+  button.saveItem = item;
+  const key = item.key || item.id;
+  button.dataset.saveKey = key;
+  setSaveButton(button, libraryEntries().some((entry) => entry.key === key) ? "saved" : "none");
+  button.addEventListener("click", async () => {
+    const entry = libraryEntries().find((candidate) => candidate.key === key);
+    if (entry) {
+      removeWork(entry);
+      return;
+    }
+    if (button.dataset.saveState === "saving") return;
+    setSaveButton(button, "saving");
+    (await loadLibraryView()).save({ key, title: item.title, item });
+  });
+  return button;
 }
 
 function progressFor(key) {
@@ -468,8 +490,8 @@ function displayImageSource(item) {
     // Wikimedia serves images with CORS enabled, while Wikimedia rejects the
     // Cloudflare image proxy. Loading it directly also remains valid under COEP.
     // The REST summary API now returns thumbnails on thumb.wikimedia.org.
-    // The collection is served with CORS too (GitHub Pages).
-    if (url.hostname === "upload.wikimedia.org" || url.hostname === "thumb.wikimedia.org" || isCollectionAssetUrl(url.href)) return url.href;
+    // OpenStax covers and the collection (GitHub Pages) are served with CORS too.
+    if (url.hostname === "upload.wikimedia.org" || url.hostname === "thumb.wikimedia.org" || url.hostname === "assets.openstax.org" || isCollectionAssetUrl(url.href)) return url.href;
     const proxyPath = coverProxyPath(url.href);
     if (proxyPath) return new URL(proxyPath, location.origin).href;
     return crossOriginIsolated ? "" : url.href;
@@ -478,8 +500,10 @@ function displayImageSource(item) {
   }
 }
 
-function canDisplayImage(item) {
-  return Boolean(displayImageSource(item));
+// Artwork for a book-shaped cover. OpenStax's covers are square and lose
+// their titles when cropped, so those books get a plain cloth cover.
+function coverImageSource(item) {
+  return item.source === "openstax" ? "" : displayImageSource(item);
 }
 
 function cachedCoverFor(item) {
@@ -497,7 +521,7 @@ function cachedCoverFor(item) {
   return request;
 }
 
-function appendBookCoverImage(cover, item, source = displayImageSource(item)) {
+function appendBookCoverImage(cover, item, source = coverImageSource(item)) {
   if (!source || cover.querySelector("img")) return;
   const image = document.createElement("img");
   image.crossOrigin = "anonymous";
@@ -526,7 +550,7 @@ function renderBookCard(item, { removable = false } = {}) {
   const cover = document.createElement("span");
   cover.className = "book-cover";
   cover.style.setProperty("--cover-hue", coverColor(item));
-  if (canDisplayImage(item)) appendBookCoverImage(cover, item);
+  if (coverImageSource(item)) appendBookCoverImage(cover, item);
   else if (item.key) {
     cachedCoverFor(item).then((image) => {
       if (image) appendBookCoverImage(cover, { ...item, image });
@@ -548,7 +572,8 @@ function renderBookCard(item, { removable = false } = {}) {
   const author = document.createElement("small");
   author.textContent = isArticle
     ? item.description || `${item.sourceLabel || "Web"} article`
-    : item.author || "Unknown author";
+    // A publisher's own books say what they are about instead of naming it twice.
+    : (item.author === item.sourceLabel && item.categories?.[0]) || item.author || "Unknown author";
   // The library is named under the author, where it reads as attribution
   // rather than a badge across the cover art.
   button.append(cover, title, author, source);
@@ -571,19 +596,13 @@ function renderBookCard(item, { removable = false } = {}) {
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${item.title} from My library`);
     remove.textContent = "×";
-    remove.addEventListener("click", async () => {
-      const entries = libraryEntries().filter((entry) => entry.key !== item.key);
-      localStorage.setItem(LIBRARY_KEY, JSON.stringify(entries));
-      state.libraryCoverCache.delete(item.key);
-      const progress = progressEntries();
-      delete progress[item.key];
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
-      await removeCachedWork(item.key).catch(() => {});
-      renderSavedLibrary();
-      updateContinueListening();
-      showToast(`${item.title} removed from My library`);
+    remove.addEventListener("click", () => {
+      wrapper.remove();
+      removeWork(item);
     });
     wrapper.append(remove);
+  } else {
+    wrapper.append(createSaveButton(item));
   }
   return wrapper;
 }
@@ -593,20 +612,6 @@ function renderCatalogItems(items, { append = false, removable = false } = {}) {
   const fragment = document.createDocumentFragment();
   items.forEach((item) => fragment.append(renderBookCard(item, { removable })));
   elements.bookGrid.append(fragment);
-}
-
-function renderSavedLibrary() {
-  const entries = libraryEntries();
-  state.catalogItems = entries;
-  elements.savedCount.textContent = String(entries.length);
-  elements.catalogProgress.hidden = true;
-  elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", "false");
-  elements.catalogTitle.textContent = "My listening library";
-  elements.catalogStatus.textContent = entries.length
-    ? `${entries.length} ${entries.length === 1 ? "work" : "works"} · progress saved locally`
-    : "Your opened books, EPUBs, and articles will appear here.";
-  renderCatalogItems(entries, { removable: true });
-  elements.loadMore.hidden = true;
 }
 
 function interleave(left, right, limit = 30) {
@@ -658,12 +663,15 @@ function catalogMatchScore(item, query) {
 }
 
 function catalogIdentity(item) {
-  return `${normalizeCatalogText(item.title)}|${normalizeCatalogText(item.author)}`;
+  // "Frankenstein; or, The Modern Prometheus" by Mary Wollstonecraft Shelley
+  // is the same book as "Frankenstein" by Mary Shelley.
+  const title = String(item.title || "").replace(/[;:,]\s*or,?\s.*$/i, "");
+  return `${normalizeCatalogText(title)}|${normalizeCatalogText(item.author).split(" ").at(-1)}`;
 }
 
-function prepareCatalogItems(standard, gutenberg, query, limit = 30, collection = []) {
+function prepareCatalogItems(standard, gutenberg, query, limit = 30, collection = [], open = []) {
   const candidates = query
-    ? [...collection, ...standard, ...gutenberg]
+    ? [...collection, ...standard, ...gutenberg, ...open]
         .map((item, index) => ({ item, index, score: catalogMatchScore(item, query) + (SEARCH_SOURCE_BONUS[item.source] || 0) }))
         .sort((left, right) => right.score - left.score || left.index - right.index)
         .map(({ item }) => item)
@@ -686,27 +694,49 @@ function setCatalogProgress(completed, total, label) {
   elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", String(completed < safeTotal));
 }
 
-async function renderCollectionCatalog() {
+// The collection, Wikisource and OpenStax: each lazy module returns one page
+// of its catalogue ready to show.
+async function renderModuleCatalog(source, { append = false } = {}) {
   state.catalogAbortController?.abort();
-  state.catalogAbortController = null;
+  const controller = new AbortController();
+  state.catalogAbortController = controller;
   const requestId = ++state.catalogRequestId;
   const query = state.catalogQuery.trim();
+  const section = elements.catalogProgress.closest(".catalog-section");
   elements.catalogProgress.hidden = true;
-  elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", "false");
   elements.loadMore.hidden = true;
-  elements.bookGrid.replaceChildren();
-  elements.catalogStatus.textContent = "Opening the collection…";
+  if (!append) {
+    state.catalogPage = 1;
+    elements.bookGrid.replaceChildren();
+    elements.catalogTitle.textContent = source === "collection" ? elements.catalogTitle.textContent : OPEN_LIBRARIES[source];
+  }
+  elements.catalogStatus.textContent = source === "collection" ? "Opening the collection…" : `Asking ${OPEN_LIBRARIES[source]}…`;
+  section?.setAttribute("aria-busy", "true");
   try {
-    const view = await (await loadCollectionModule()).collectionView(query, catalogMatchScore);
+    const view = source === "collection"
+      ? await (await loadCollectionModule()).collectionView(query, catalogMatchScore)
+      : await (await loadOpenLibraryModule()).libraryView(source, {
+        query,
+        topic: state.catalogTopic,
+        page: state.catalogPage,
+        signal: controller.signal,
+        score: catalogMatchScore,
+      });
     if (requestId !== state.catalogRequestId) return;
-    state.catalogItems = view.items;
-    renderCatalogItems(view.items);
+    const known = new Set(append ? state.catalogItems.map((item) => item.id) : []);
+    const items = view.items.filter((item) => !known.has(item.id));
+    state.catalogItems = append ? [...state.catalogItems, ...items] : items;
+    renderCatalogItems(items, { append });
     elements.catalogTitle.textContent = view.title;
     elements.catalogStatus.textContent = view.status;
+    elements.loadMore.hidden = !view.more;
   } catch (error) {
-    if (requestId !== state.catalogRequestId) return;
+    if (requestId !== state.catalogRequestId || isAbortError(error)) return;
     if (isOfflineError(error)) showOfflineCatalog(requestId);
     else elements.catalogStatus.textContent = error.message;
+  } finally {
+    if (requestId === state.catalogRequestId) section?.setAttribute("aria-busy", "false");
+    if (state.catalogAbortController === controller) state.catalogAbortController = null;
   }
 }
 
@@ -732,21 +762,16 @@ async function showOfflineCatalog(requestId) {
 }
 
 async function loadCatalog({ append = false } = {}) {
-  if (state.catalogSource === "saved") {
-    state.catalogAbortController?.abort();
-    renderSavedLibrary();
-    return;
-  }
-  if (state.catalogSource === "collection") {
-    renderCollectionCatalog();
-    return;
-  }
   state.catalogAbortController?.abort();
   if (!navigator.onLine) {
     showOfflineCatalog(++state.catalogRequestId);
     return;
   }
   state.catalogOffline = false;
+  if (state.catalogSource === "collection" || OPEN_LIBRARIES[state.catalogSource]) {
+    renderModuleCatalog(state.catalogSource, { append });
+    return;
+  }
   const controller = new AbortController();
   state.catalogAbortController = controller;
   const requestId = ++state.catalogRequestId;
@@ -762,7 +787,7 @@ async function loadCatalog({ append = false } = {}) {
   const totalUnits = standardUnits + gutenbergUnits;
   let completedUnits = 0;
   let reportedGutenbergUnits = 0;
-  const results = { standard: [], gutenberg: [], collection: [] };
+  const results = { standard: [], gutenberg: [], collection: [], open: [] };
   const failures = [];
   const progressAction = searching ? `Searching for “${query}”` : topic ? `Browsing ${topic.label}` : "Browsing popular books";
   const updateProgress = (units, label) => {
@@ -772,7 +797,7 @@ async function loadCatalog({ append = false } = {}) {
   };
   const previewResults = () => {
     if (append || requestId !== state.catalogRequestId) return;
-    const preview = prepareCatalogItems(results.standard, results.gutenberg, query, 30, results.collection);
+    const preview = prepareCatalogItems(results.standard, results.gutenberg, query, 30, results.collection, results.open);
     if (preview.length) renderCatalogItems(preview);
   };
   elements.catalogStatus.textContent = `${progressAction}…`;
@@ -786,6 +811,13 @@ async function loadCatalog({ append = false } = {}) {
     if (searching && !append && state.catalogSource === "all" && collectionCatalogUrl()) {
       tasks.push(loadCollectionModule().then(async (collectionModule) => {
         results.collection = await collectionModule.searchCollection(query, catalogMatchScore);
+        previewResults();
+      }).catch(() => {}));
+    }
+    // Wikisource and OpenStax join in the same way.
+    if (searching && !append && state.catalogSource === "all") {
+      tasks.push(loadOpenLibraryModule().then(async (openLibrary) => {
+        results.open = await openLibrary.searchOpenLibraries(query, { signal: controller.signal, score: catalogMatchScore });
         previewResults();
       }).catch(() => {}));
     }
@@ -827,22 +859,21 @@ async function loadCatalog({ append = false } = {}) {
     }
     await Promise.all(tasks);
     if (requestId !== state.catalogRequestId) return;
-    if (failures.length === (standardUnits ? 1 : 0) + (gutenbergUnits ? 1 : 0) && !results.collection.length) throw failures[0].error;
-    let items = prepareCatalogItems(results.standard, results.gutenberg, query, 30, results.collection);
+    if (failures.length === (standardUnits ? 1 : 0) + (gutenbergUnits ? 1 : 0) && !results.collection.length && !results.open.length) throw failures[0].error;
+    let items = prepareCatalogItems(results.standard, results.gutenberg, query, 30, results.collection, results.open);
     const existingIds = new Set(append ? state.catalogItems.map((item) => item.id || item.key) : []);
     items = items.filter((item) => !existingIds.has(item.id || item.key));
     state.catalogItems = append ? [...state.catalogItems, ...items] : items;
     renderCatalogItems(items, { append });
     elements.catalogTitle.textContent = query ? `Books for “${query}”` : topic ? topic.label : "Books worth hearing";
-    const collectionLabel = results.collection[0]?.sourceLabel;
     const sourceSummary = state.catalogSource === "all"
-      ? `${collectionLabel ? `${collectionLabel}, ` : ""}Standard Ebooks and Project Gutenberg`
+      ? new Intl.ListFormat("en").format([...new Set([...results.collection, ...results.standard, ...results.gutenberg, ...results.open].map((item) => item.sourceLabel))])
       : state.catalogSource === "standard" ? "Standard Ebooks" : "Project Gutenberg";
     const failureNote = failures.length ? ` · ${failures.map((failure) => failure.source).join(" and ")} didn’t respond` : "";
     elements.catalogStatus.textContent = state.catalogItems.length
       ? `${state.catalogItems.length} ${state.catalogItems.length === 1 ? "book" : "books"} from ${sourceSummary}${failureNote}`
       : query
-        ? `No downloadable public-domain edition matched “${query}”. Try a shorter title, the author’s name, or import an EPUB you own.`
+        ? `No free edition matched “${query}”. Try a shorter title, the author’s name, or import an EPUB you own.`
         : `No books were found in ${topic?.label || "this collection"}.`;
     setCatalogProgress(totalUnits, totalUnits, "Catalog checked");
     elements.catalogProgress.hidden = true;
@@ -871,6 +902,32 @@ function chooseCatalogSource(source) {
   loadCatalog();
 }
 
+// The Articles tab starts with today's reading rather than an empty page.
+async function loadToday() {
+  state.catalogAbortController?.abort();
+  const controller = new AbortController();
+  state.catalogAbortController = controller;
+  const requestId = ++state.catalogRequestId;
+  elements.catalogTitle.textContent = "Today on Wikipedia";
+  elements.catalogStatus.textContent = "Fetching today’s articles…";
+  try {
+    if (!navigator.onLine) throw new TypeError("Failed to fetch");
+    const items = await (await import("./wikipedia-today.js")).fetchToday({ signal: controller.signal });
+    if (requestId !== state.catalogRequestId) return;
+    state.catalogItems = items;
+    renderCatalogItems(items);
+    elements.catalogStatus.textContent = items.length
+      ? "The featured article, then what people are reading · open one, or save it for later"
+      : "Paste a public article link, or enter a topic to search Wikipedia.";
+  } catch (error) {
+    if (requestId !== state.catalogRequestId || isAbortError(error)) return;
+    if (isOfflineError(error)) showOfflineCatalog(requestId);
+    else elements.catalogStatus.textContent = "Paste a public article link, or enter a topic to search Wikipedia.";
+  } finally {
+    if (state.catalogAbortController === controller) state.catalogAbortController = null;
+  }
+}
+
 function setDiscoveryMode(mode, { focus = true, refresh = true } = {}) {
   const nextMode = mode === "articles" ? "articles" : "books";
   const changed = state.discoveryMode !== nextMode;
@@ -881,9 +938,9 @@ function setDiscoveryMode(mode, { focus = true, refresh = true } = {}) {
     button.setAttribute("aria-selected", String(selected));
     button.tabIndex = selected ? 0 : -1;
   });
-  elements.catalogSearchLabel.textContent = isArticles ? "Open an article or search Wikipedia" : "Search public-domain books";
+  elements.catalogSearchLabel.textContent = isArticles ? "Open an article or search Wikipedia" : "Search free books";
   elements.catalogQuery.placeholder = isArticles ? "Paste an article URL or search Wikipedia" : "Title, author, or subject";
-  elements.catalogSubmit.setAttribute("aria-label", isArticles ? "Open or search articles" : "Search public-domain books");
+  elements.catalogSubmit.setAttribute("aria-label", isArticles ? "Open or search articles" : "Search free books");
   elements.catalogSubmitLabel.textContent = isArticles ? "Open" : "Search";
   elements.discoveryHint.textContent = isArticles
     ? "Paste a link to a public article or paper, or search Wikipedia."
@@ -897,81 +954,99 @@ function setDiscoveryMode(mode, { focus = true, refresh = true } = {}) {
     elements.bookGrid.replaceChildren();
     elements.catalogProgress.hidden = true;
     elements.catalogProgress.closest(".catalog-section")?.setAttribute("aria-busy", "false");
-    elements.catalogTitle.textContent = "Open an article to hear";
-    elements.catalogStatus.textContent = "Paste a public article link, or enter a topic to search Wikipedia.";
     elements.loadMore.hidden = true;
+    if (refresh) loadToday();
   } else if (changed && refresh) {
     loadCatalog();
   }
   if (focus) elements.catalogQuery.focus();
 }
 
-function updateContinueListening() {
-  const entries = libraryEntries();
-  const entriesByKey = new Map(entries.map((entry) => [entry.key, entry]));
-  const recent = Object.values(progressEntries())
-    .map((progress) => ({ progress, entry: entriesByKey.get(progress.key) }))
-    .filter(({ progress, entry }) => entry && progress.totalWords && progress.word / progress.totalWords < 0.995)
-    .sort((left, right) => right.progress.updatedAt - left.progress.updatedAt)
-    .slice(0, 4);
-  elements.savedCount.textContent = String(entries.length);
-  elements.continueList.replaceChildren();
-  if (!recent.length) {
-    elements.continueListening.hidden = true;
-    return;
-  }
-  elements.continueListening.hidden = false;
-  recent.forEach(({ progress, entry }) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.key = entry.key;
-    button.setAttribute("aria-label", `Resume ${entry.title} by ${entry.author}`);
-    const cover = document.createElement("span");
-    cover.className = "continue-cover";
-    const fallback = document.createElement("i");
-    fallback.textContent = entry.title[0]?.toUpperCase() || "H";
-    cover.append(fallback);
-    const showImage = (source) => {
-      if (!source || cover.querySelector("img")) return;
-      const image = document.createElement("img");
-      image.crossOrigin = "anonymous";
-      image.alt = "";
-      image.src = source;
-      image.addEventListener("load", () => { fallback.hidden = true; }, { once: true });
-      image.addEventListener("error", () => { image.remove(); fallback.hidden = false; }, { once: true });
-      cover.append(image);
-    };
-    const imageSource = displayImageSource(entry);
-    if (imageSource) showImage(imageSource);
-    else cachedCoverFor(entry).then((image) => {
-      if (!image || !button.isConnected) return;
-      showImage(displayImageSource({ ...entry, image }));
-    });
-    const copy = document.createElement("span");
-    copy.className = "continue-copy";
-    const title = document.createElement("strong");
-    title.textContent = entry.title;
-    const author = document.createElement("small");
-    author.textContent = entry.author;
+// A small cover: the artwork when there is some, otherwise an initial.
+function coverFor(entry) {
+  const cover = document.createElement("span");
+  cover.className = "continue-cover";
+  const fallback = document.createElement("i");
+  fallback.textContent = entry.title[0]?.toUpperCase() || "H";
+  cover.append(fallback);
+  const showImage = (source) => {
+    if (!source) return;
+    const image = document.createElement("img");
+    image.crossOrigin = "anonymous";
+    image.alt = "";
+    image.loading = "lazy";
+    image.src = source;
+    image.addEventListener("load", () => { fallback.hidden = true; }, { once: true });
+    image.addEventListener("error", () => { image.remove(); fallback.hidden = false; }, { once: true });
+    cover.append(image);
+  };
+  const imageSource = coverImageSource(entry);
+  if (imageSource) showImage(imageSource);
+  else cachedCoverFor(entry).then((image) => { if (image) showImage(displayImageSource({ ...entry, image })); });
+  return cover;
+}
+
+function shelfRow(entry, progress) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.key = entry.key;
+  button.setAttribute("aria-label", `${progress ? "Resume" : "Listen to"} ${entry.title} by ${entry.author}`);
+  const copy = document.createElement("span");
+  copy.className = "continue-copy";
+  const title = document.createElement("strong");
+  title.textContent = entry.title;
+  const author = document.createElement("small");
+  author.textContent = entry.author;
+  copy.append(title, author);
+  const label = document.createElement("span");
+  if (progress) {
     const track = document.createElement("span");
     track.className = "continue-track";
     const fill = document.createElement("i");
     const ratio = Math.min(1, progress.word / progress.totalWords);
     fill.style.width = `${ratio * 100}%`;
     track.append(fill);
-    const label = document.createElement("span");
+    copy.append(track);
     label.textContent = `${Math.round(ratio * 100)}% listened · ${progress.section || "resume"}`;
-    copy.append(title, author, track, label);
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "m9 7 8 5-8 5V7Z");
-    icon.append(path);
-    button.append(cover, copy, icon);
-    button.addEventListener("click", () => openLibraryItem(entry));
-    elements.continueList.append(button);
-  });
+  } else {
+    label.textContent = [entry.words && listeningTime(entry.words), entry.sourceLabel].filter(Boolean).join(" · ");
+  }
+  copy.append(label);
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "m9 7 8 5-8 5V7Z");
+  icon.append(path);
+  button.append(coverFor(entry), copy, icon);
+  button.addEventListener("click", () => openLibraryItem(entry));
+  return button;
+}
+
+function listeningTime(words) {
+  return formatDuration(words / (WORDS_PER_MINUTE * state.rate));
+}
+
+// The start page's two shelves: works under way, then works saved but not
+// started. My library has the rest.
+function updateContinueListening() {
+  const entries = libraryEntries();
+  const progress = progressEntries();
+  const recent = entries
+    .map((entry) => ({ entry, progress: progress[entry.key] }))
+    .filter(({ progress: place }) => place?.totalWords && place.word > 0 && place.word / place.totalWords < 0.995)
+    .sort((left, right) => right.progress.updatedAt - left.progress.updatedAt)
+    .slice(0, 4);
+  const later = entries
+    .filter((entry) => !progress[entry.key]?.word)
+    .sort((left, right) => (right.savedAt || 0) - (left.savedAt || 0))
+    .slice(0, 4);
+  elements.savedCount.textContent = String(entries.length);
+  elements.savedCount.hidden = !entries.length;
+  elements.continueList.replaceChildren(...recent.map(({ entry, progress: place }) => shelfRow(entry, place)));
+  elements.continueListening.hidden = !recent.length;
+  elements.savedLaterList.replaceChildren(...later.map((entry) => shelfRow(entry)));
+  elements.savedLater.hidden = !later.length;
 }
 
 // The owner's collection as one of the catalog's sources. It stays hidden
@@ -1006,31 +1081,33 @@ function showMiniCoverFallback() {
 elements.articleImage.addEventListener("error", showArticleImageFallback);
 elements.miniCoverImage.addEventListener("error", showMiniCoverFallback);
 
+function showView(view) {
+  elements.startView.hidden = view !== "start";
+  elements.savedView.hidden = view !== "saved";
+  elements.reader.hidden = view !== "reader";
+  elements.libraryButton.hidden = view === "start";
+  elements.importButton.hidden = view === "reader";
+  elements.shareButton.hidden = view !== "reader" || state.article?.source === "local";
+  if (view === "saved") elements.savedButton.setAttribute("aria-current", "page");
+  else elements.savedButton.removeAttribute("aria-current");
+  document.body.classList.toggle("library-open", view === "start");
+  if (view !== "reader") elements.jumpToCurrent.hidden = true;
+}
+
 function showLibraryView({ scrollTop = true } = {}) {
-  elements.reader.hidden = true;
-  elements.startView.hidden = false;
-  elements.libraryButton.hidden = true;
-  elements.importButton.hidden = false;
-  elements.shareButton.hidden = true;
-  elements.siteHeader.dataset.condensed = state.article ? "true" : "false";
-  document.body.classList.add("library-open");
-  elements.jumpToCurrent.hidden = true;
+  showView("start");
   document.title = "Hear — the written world, spoken";
   if (scrollTop) window.scrollTo({ top: 0, behavior: "smooth" });
   updateContinueListening();
   setUpCollection();
-  if (state.discoveryMode === "books" && !state.catalogItems.length && !state.catalogAbortController) loadCatalog();
+  if (state.catalogItems.length || state.catalogAbortController) return;
+  if (state.discoveryMode === "books") loadCatalog();
+  else loadToday();
 }
 
 function showReaderView({ scrollTop = true } = {}) {
   if (!state.article) return;
-  elements.startView.hidden = true;
-  elements.reader.hidden = false;
-  elements.libraryButton.hidden = false;
-  elements.importButton.hidden = true;
-  elements.shareButton.hidden = state.article.source === "local";
-  elements.siteHeader.dataset.condensed = "true";
-  document.body.classList.remove("library-open");
+  showView("reader");
   document.title = `${state.article.title} — Hear`;
   if (scrollTop) window.scrollTo({ top: 0, behavior: "instant" });
   queueJumpToCurrentVisibility();
@@ -1041,6 +1118,80 @@ function navigateToLibrary({ historyMode = "push", scrollTop = true } = {}) {
   showLibraryView({ scrollTop });
   const method = historyMode === "replace" ? "replaceState" : historyMode === "push" ? "pushState" : null;
   if (method) history[method](libraryRouteState(), "", location.pathname);
+}
+
+// My library: everything saved, and the place to save more.
+function loadLibraryView() {
+  libraryViewPromise ||= import("./library-view.js").then(({ createLibraryView }) => createLibraryView({
+    libraryEntries,
+    progressFor,
+    rate: () => state.rate,
+    coverFor,
+    createSaveButton,
+    setSaveButton,
+    openLibraryItem,
+    removeWork,
+    showToast,
+    isOfflineError,
+    cachedWorkKeys: getCachedWorkKeys,
+    searchWikipedia: (query, options) => fetchWikipediaSearch(parseArticleInput(query), { ...options, limit: 8 }),
+    jobForLink,
+    prepareWork,
+    measureWork: async (key) => {
+      const work = await getCachedWork(key);
+      if (!work) return;
+      const words = work.blocks.reduce((sum, block) => sum + wordCount(block.text), 0);
+      writeLibrary(libraryEntries().map((entry) => (entry.key === key ? { ...entry, words } : entry)));
+    },
+  }));
+  libraryViewPromise.catch(() => { libraryViewPromise = null; });
+  return libraryViewPromise;
+}
+
+async function navigateToSaved({ historyMode = "push", scrollTop = true } = {}) {
+  state.contentAbortController?.abort();
+  showView("saved");
+  document.title = "My library — Hear";
+  if (scrollTop) window.scrollTo({ top: 0, behavior: "instant" });
+  const method = historyMode === "replace" ? "replaceState" : historyMode === "push" ? "pushState" : null;
+  if (method) history[method](savedRouteState(), "", `${location.pathname}?view=library`);
+  try {
+    (await loadLibraryView()).show();
+  } catch {
+    showToast("My library couldn’t load. Check your connection and try again.");
+  }
+}
+
+// A pasted link as something to save: a book page at one of Hear's sources,
+// or an article.
+function jobForLink(link) {
+  const book = bookFromUrl(link);
+  if (book) return { key: `${book.source}:${book.book}`, title: book.source === "gutenberg" ? `Project Gutenberg #${book.book}` : book.book.split("/").pop().replace(/[-_]/g, " "), input: link };
+  const parsed = parseArticleInput(link);
+  if (parsed.type === "wikipedia") return { key: `wikipedia:${safeLanguage(parsed.lang)}:${parsed.title}`, title: parsed.title, input: link };
+  const url = new URL(parsed.url);
+  return { key: `web:${parsed.url}`, title: `${url.hostname.replace(/^www\./, "")}${url.pathname === "/" ? "" : url.pathname}`, input: link };
+}
+
+// Fetches a work and adds it to My library without opening it.
+async function prepareWork({ input = "", item = null }, { onStatus = () => {}, signal } = {}) {
+  const linked = input && bookFromUrl(input);
+  const book = linked ? await findBook(linked.source, linked.book) : item;
+  if (linked && !book) throw new Error("That book couldn’t be found.");
+  let work;
+  if (book && (book.kind !== "article" || book.source === "collection")) {
+    work = await fetchBook(book, onStatus, signal);
+  } else {
+    onStatus("Fetching the article");
+    const parsed = parseArticleInput(input || (item.source === "web" ? item.sourceUrl : `${item.lang}:${item.title}`));
+    work = parsed.type === "web"
+      ? await fetchWebArticle(parsed.url, { signal, onStatus })
+      : await fetchArticle(parsed.title, parsed.lang, true, { signal });
+  }
+  signal?.throwIfAborted();
+  await cacheWork(work).catch(() => {});
+  rememberWork(work);
+  return work;
 }
 
 function beginContentTask(title, detail) {
@@ -1089,6 +1240,24 @@ async function openLibraryItem(item, options = {}) {
   loadCatalogItem(item.catalogItem || item, options);
 }
 
+
+// Downloads and prepares a catalogue book from whichever source lists it.
+async function fetchBook(item, onStatus, signal) {
+  if (item.source === "collection") {
+    return (await loadCollectionModule()).loadCollectionWork(item, onStatus, { signal });
+  }
+  if (OPEN_LIBRARIES[item.source]) {
+    return (await loadOpenLibraryModule()).loadOpenLibraryWork(item, onStatus, { signal });
+  }
+  if (item.source !== "standard") return loadGutenbergWork(item, onStatus, { signal });
+  let resolved = item;
+  if (!item.downloadUrl) {
+    onStatus("Opening the Standard Ebooks edition");
+    resolved = await fetchStandardItemFromSlug(item.id.replace(/^standard:/, ""), { signal });
+  }
+  return loadStandardWork(resolved, onStatus, { signal, parse: parseEpubInWorker });
+}
+
 async function loadCatalogItem(item, { historyMode = "push" } = {}) {
   stopSpeech("idle");
   const { controller, requestId } = beginContentTask(`Opening ${item.title}…`, `Connecting to ${item.sourceLabel}`);
@@ -1096,20 +1265,7 @@ async function loadCatalogItem(item, { historyMode = "push" } = {}) {
   try {
     const stored = await getCachedWork(item.id).catch(() => null);
     const cached = isCurrentCachedWork(stored, item) ? stored : null;
-    let resolvedItem = item;
-    if (!cached && item.source === "standard" && !item.downloadUrl) {
-      elements.loadingDetail.textContent = "Opening the Standard Ebooks edition";
-      resolvedItem = await fetchStandardItemFromSlug(item.id.replace(/^standard:/, ""), { signal: controller.signal });
-    }
-    let work = cached;
-    if (!work && resolvedItem.source === "collection") {
-      const { loadCollectionWork } = await loadCollectionModule();
-      work = await loadCollectionWork(resolvedItem, reportStatus, { signal: controller.signal });
-    } else if (!work && resolvedItem.source === "standard") {
-      work = await loadStandardWork(resolvedItem, reportStatus, { signal: controller.signal, parse: parseEpubInWorker });
-    } else if (!work) {
-      work = await loadGutenbergWork(resolvedItem, reportStatus, { signal: controller.signal });
-    }
+    const work = cached || await fetchBook(item, reportStatus, controller.signal);
     if (controller.signal.aborted || requestId !== state.contentRequestId) return;
     if (!cached) await cacheWork(work).catch(() => {});
     activateWork(work, { historyMode });
@@ -1197,32 +1353,12 @@ async function importDocument(file, options = {}) {
   }
 }
 
-function cleanText(value) {
-  return String(value || "")
-    .replace(/\[[\d\s,–—-]+\]/g, "")
-    .replace(/\[(?:citation needed|clarification needed|when\?|where\?|who\?)\]/gi, "")
-    // Brackets emptied by removing pronunciation guides: "( , )", "(UK: , US: )".
-    .replace(/\s*\((?:\s*[\p{L}.]+\s*:)?(?:\s*[,;]\s*(?:[\p{L}.]+\s*:)?)*\s*\)/gu, "")
-    .replace(/\s+([,.;:!?])/g, "$1")
-    .replace(/[\t\n\r ]+/g, " ")
-    .replace(/\s+([’'])\s+/g, "$1")
-    .trim();
-}
-
 function conciseText(value, maxLength = 440) {
   const text = cleanText(value || "");
   if (text.length <= maxLength) return text;
   const excerpt = text.slice(0, maxLength);
   const boundary = Math.max(excerpt.lastIndexOf(". "), excerpt.lastIndexOf("; "), excerpt.lastIndexOf(" "));
   return `${excerpt.slice(0, boundary > maxLength * 0.65 ? boundary + 1 : maxLength).trim()}…`;
-}
-
-function normalizedHeading(value) {
-  return cleanText(value)
-    .replace(/\[edit\]$/i, "")
-    .replace(/[^\p{L}\p{N} ]/gu, "")
-    .trim()
-    .toLowerCase();
 }
 
 function wordCount(text) {
@@ -1353,7 +1489,7 @@ async function searchWikipedia(parsed, { scroll = true } = {}) {
   } catch (error) {
     if (requestId !== state.catalogRequestId || isAbortError(error)) return;
     elements.catalogStatus.textContent = isOfflineError(error)
-      ? `${navigator.onLine ? "Hear can’t reach Wikipedia right now" : "You’re offline, so Wikipedia can’t be searched"}. Articles you’ve opened are saved in My library.`
+      ? `${navigator.onLine ? "Hear can’t reach Wikipedia right now" : "You’re offline, so Wikipedia can’t be searched"}. Everything in My library still plays.`
       : error.message || "Wikipedia search didn’t respond.";
   } finally {
     if (state.catalogAbortController === controller) state.catalogAbortController = null;
@@ -1369,15 +1505,27 @@ function handleArticleInput(rawInput, { fromHeader = false } = {}) {
     return;
   }
   if (parsed.fromUrl) {
-    loadArticle(rawInput);
+    openLink(rawInput);
     return;
   }
   if (fromHeader) {
-    setDiscoveryMode("articles", { focus: false });
+    setDiscoveryMode("articles", { focus: false, refresh: false });
     elements.catalogQuery.value = rawInput.trim();
     navigateToLibrary();
   }
   searchWikipedia(parsed);
+}
+
+// A link to a book at one of Hear's sources opens the book, not its web page.
+async function openLink(link) {
+  const linked = bookFromUrl(link.trim());
+  if (!linked) {
+    loadArticle(link);
+    return;
+  }
+  const item = await findBook(linked.source, linked.book).catch(() => null);
+  if (item) openLibraryItem(item);
+  else showToast("That book couldn’t be found.");
 }
 
 async function fetchArticle(title, language, allowSearch = true, { signal } = {}) {
@@ -1412,7 +1560,7 @@ async function fetchArticle(title, language, allowSearch = true, { signal } = {}
 
   const html = await htmlResponse.text();
   const summary = summaryResponse?.ok ? await summaryResponse.json() : null;
-  const blocks = extractArticleBlocks(html);
+  const blocks = (await loadArticleBlocks()).extractArticleBlocks(html);
 
   if (!blocks.length) throw new Error("That page doesn’t contain a readable article.");
 
@@ -1508,7 +1656,7 @@ async function articleFromHtml(html, resolvedUrl = "") {
     );
   }
 
-  const blocks = extractArticleBlocks(readable.content);
+  const blocks = (await loadArticleBlocks()).extractArticleBlocks(readable.content);
   const readableWords = blocks.reduce((count, block) => count + (block.type.startsWith("h") ? 0 : wordCount(block.text)), 0);
   const accessWallPattern = /(?:purchase|buy|rent) (?:this )?(?:article|paper)|institutional access|subscribe to (?:read|access|continue)|(?:sign|log) in (?:through|with|to) (?:your )?(?:institution|access)|get full access|check access|preview of subscription content/i;
   const appearsAccessLimited = doi && readableWords < 1_200 && accessWallPattern.test(readable.textContent || "");
@@ -1539,165 +1687,6 @@ async function articleFromHtml(html, resolvedUrl = "") {
     catalogItem: null,
     blocks,
   };
-}
-
-async function fetchRecoveryAlternatives(sourceUrl, { doi = "", includeArchive = false, signal } = {}) {
-  const endpoint = new URL("/recover", location.origin);
-  endpoint.searchParams.set("url", sourceUrl);
-  if (doi) endpoint.searchParams.set("doi", doi);
-  if (includeArchive) endpoint.searchParams.set("archive", "1");
-  const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" }, signal });
-  if (!response.ok) return [];
-  const payload = await response.json();
-  return Array.isArray(payload.alternatives) ? payload.alternatives.filter((alternative) => (
-    alternative
-    && normalizePublicArticleUrl(alternative.url)
-    && typeof alternative.provider === "string"
-    && typeof alternative.label === "string"
-  )) : [];
-}
-
-function showRecoveryOptions(alternatives, originalSourceUrl) {
-  elements.recoveryDescription.textContent = alternatives.some((alternative) => alternative.kind === "archive")
-    ? "The original page could not be prepared. Choose an archived snapshot or authorized open copy instead."
-    : "The original page could not be prepared. Choose an authorized open copy instead.";
-  elements.recoveryOptions.replaceChildren();
-
-  alternatives.forEach((alternative) => {
-    const button = document.createElement("button");
-    button.className = "recovery-option";
-    button.type = "button";
-
-    const provider = document.createElement("span");
-    provider.className = "recovery-provider";
-    provider.textContent = alternative.provider;
-    const copy = document.createElement("span");
-    copy.className = "recovery-option-copy";
-    const label = document.createElement("strong");
-    label.textContent = alternative.label;
-    const detail = document.createElement("small");
-    detail.textContent = alternative.detail || "Publicly available copy";
-    const arrow = document.createElement("span");
-    arrow.className = "recovery-arrow";
-    arrow.setAttribute("aria-hidden", "true");
-    arrow.textContent = "↗";
-    copy.append(label, detail);
-    button.append(provider, copy, arrow);
-    button.addEventListener("click", () => {
-      elements.recoverySheet.close();
-      loadArticle(alternative.url, {
-        originalSourceUrl,
-        provenanceLabel: alternative.provider,
-      });
-    });
-    elements.recoveryOptions.append(button);
-  });
-
-  if (!elements.recoverySheet.open) elements.recoverySheet.showModal();
-  requestAnimationFrame(() => $("button", elements.recoveryOptions)?.focus({ preventScroll: true }));
-}
-
-function extractArticleBlocks(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-
-  // Reference markup is consistent even when the visible section heading is not.
-  // Mark its enclosing section before citation nodes themselves are removed.
-  doc.querySelectorAll("section[data-mw-section-id]").forEach((section) => {
-    if (section.querySelector(".mw-references-wrap, .references, [typeof~='mw:Extension/references']")) {
-      section.dataset.hearwikiExclude = "true";
-    }
-  });
-
-  const removableSelectors = [
-    "script",
-    "style",
-    "link",
-    "sup",
-    "table",
-    "figure",
-    "audio",
-    "video",
-    "nav",
-    "aside",
-    ".mw-editsection",
-    ".mw-ref",
-    ".reference",
-    ".references",
-    ".mw-references-wrap",
-    ".shortdescription",
-    ".hatnote",
-    ".infobox",
-    ".sidebar",
-    ".navbox",
-    ".vertical-navbox",
-    ".metadata",
-    ".ambox",
-    ".tmbox",
-    ".ombox",
-    ".cmbox",
-    ".fmbox",
-    ".portalbox",
-    ".sistersitebox",
-    ".authority-control",
-    ".gallery",
-    ".toc",
-    ".nomobile",
-    ".noprint",
-    "[typeof~='mw:Extension/references']",
-    // Pronunciation guides: a voice spells IPA out glyph by glyph.
-    ".IPA",
-    "[lang$='-fonipa']",
-    "a[href*='Help:IPA']",
-    "a[href*='Pronunciation_respelling']",
-    ".ext-phonos",
-    "[typeof~='mw:Extension/phonos']",
-  ];
-
-  doc.querySelectorAll(removableSelectors.join(",")).forEach((element) => element.remove());
-
-  const blocks = [];
-  let skipSection = false;
-  let sectionName = "Introduction";
-  let sectionId = "introduction";
-
-  const candidates = doc.body.querySelectorAll("h2, h3, p, li");
-  for (const element of candidates) {
-    if (element.closest("table, figure, nav, aside")) continue;
-    if (element.tagName === "LI" && element.querySelector("li")) continue;
-
-    const text = cleanText(element.textContent || "");
-    if (!text) continue;
-
-    if (element.tagName === "H2") {
-      const heading = normalizedHeading(text);
-      skipSection = EXCLUDED_SECTIONS.has(heading) || element.closest("section")?.dataset.hearwikiExclude === "true";
-      if (skipSection) continue;
-
-      sectionName = text;
-      sectionId = `section-${blocks.length}`;
-      blocks.push({ id: sectionId, type: "h2", text, section: sectionName, sectionId });
-      continue;
-    }
-
-    if (skipSection) continue;
-
-    if (element.tagName === "H3") {
-      if (text.length < 2) continue;
-      blocks.push({ id: `block-${blocks.length}`, type: "h3", text, section: sectionName, sectionId });
-      continue;
-    }
-
-    if (text.length < 18 || /^(coordinates|isbn|doi)\s*:/i.test(text)) continue;
-    blocks.push({
-      id: `block-${blocks.length}`,
-      type: element.tagName === "LI" ? "li" : "p",
-      text,
-      section: sectionName,
-      sectionId,
-    });
-  }
-
-  return blocks;
 }
 
 function createSpeechChunks(article) {
@@ -1793,7 +1782,7 @@ function renderArticleArtwork(article) {
 function renderArticle(article) {
   elements.reader.dataset.kind = article.kind;
   elements.articleTitle.textContent = article.title;
-  elements.articleDescription.textContent = article.kind === "book" && article.author
+  elements.articleDescription.textContent = article.kind === "book" && article.author && article.author !== article.sourceLabel
     ? `${article.author}. ${conciseText(article.description)}`
     : article.description;
   elements.articleKicker.textContent = article.kind === "book"
@@ -1823,8 +1812,7 @@ function renderArticle(article) {
       : "Footnotes, citation numbers, tables, and references have been removed from narration.";
 
   const count = state.chunks.at(-1)?.startWord + state.chunks.at(-1)?.wordCount || 0;
-  const minutes = Math.max(1, Math.round(count / (WORDS_PER_MINUTE * state.rate)));
-  elements.durationLabel.textContent = `${minutes} min listen`;
+  elements.durationLabel.textContent = `${listeningTime(count)} listen`;
   elements.wordCountLabel.textContent = `${count.toLocaleString()} words`;
   elements.totalTime.textContent = formatTime((count / WORDS_PER_MINUTE / state.rate) * 60);
 
@@ -1880,7 +1868,7 @@ function renderChapters(article) {
   });
   state.chapters = chapters;
   elements.chaptersButton.hidden = chapters.length < 2;
-  elements.chaptersSheetTitle.textContent = article.kind === "book" ? "Choose a chapter." : "Choose a section.";
+  elements.chaptersSheetTitle.textContent = article.kind === "book" ? "Choose a chapter" : "Choose a section";
   elements.chapterList.replaceChildren();
   chapters.forEach((chapter, index) => {
     const button = document.createElement("button");
@@ -1891,7 +1879,7 @@ function renderChapters(article) {
     const title = document.createElement("strong");
     title.textContent = chapter.title;
     const duration = document.createElement("small");
-    duration.textContent = `${Math.max(1, Math.round(chapter.wordCount / (WORDS_PER_MINUTE * state.rate)))} min`;
+    duration.textContent = listeningTime(chapter.wordCount);
     button.append(number, title, duration);
     button.addEventListener("click", () => {
       const wasPlaying = state.playback === "playing";
@@ -2141,35 +2129,6 @@ function updateEngineUI() {
         : `The first play downloads about ${formatMegabytes(details.sizeMb)} once; after that it works offline.`;
 }
 
-function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) return "unknown";
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024).toLocaleString()} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
-
-async function refreshStorageLabel() {
-  if (!elements.storageUsageLabel) return;
-  try {
-    const estimatePromise = navigator.storage?.estimate
-      ? navigator.storage.estimate().catch(() => null)
-      : Promise.resolve(null);
-    const [stats, estimate] = await Promise.all([
-      getTtsCacheStats().catch(() => null),
-      estimatePromise,
-    ]);
-    const audio = stats
-      ? `${formatBytes(stats.bytes)} across ${stats.count.toLocaleString()} passage${stats.count === 1 ? "" : "s"}`
-      : "Size unavailable";
-    const browser = estimate?.usage !== undefined && estimate?.quota !== undefined
-      ? ` Hear is using ${formatBytes(estimate.usage)} of ${formatBytes(estimate.quota)} available to this site.`
-      : "";
-    elements.storageUsageLabel.textContent = `${audio}. Passages you have heard replay instantly; the oldest are removed after 256 MB.${browser}`;
-    if (elements.storageNote) elements.storageNote.textContent = "Articles, books, and generated audio stay in this browser. No text or audio is ever sent to a speech service.";
-  } catch {}
-  await refreshModelCacheUI().catch(() => {});
-}
-
 async function updateNeuralDownloadSheet() {
   const details = getModelDownloadDetails({
     backend: state.backendPreference,
@@ -2192,155 +2151,6 @@ async function updateNeuralDownloadSheet() {
     }
   } catch {
     elements.neuralDownloadStorage.textContent = "Your browser manages the model cache and may reclaim it when space is low.";
-  }
-}
-
-async function refreshModelCacheUI() {
-  const list = elements.modelCacheList;
-  const totalEl = elements.modelCacheTotal;
-  const clearBtn = elements.clearModelCache;
-  if (!list) return;
-  if (typeof caches === "undefined") {
-    list.replaceChildren(Object.assign(document.createElement("p"), { className: "cache-empty", textContent: "This browser does not expose saved model files." }));
-    if (totalEl) totalEl.textContent = "—";
-    if (clearBtn) clearBtn.disabled = true;
-    return;
-  }
-  list.replaceChildren(Object.assign(document.createElement("p"), { className: "cache-empty", textContent: "Checking…" }));
-  try {
-    const { available, entries, totalFormatted } = await getModelCacheEntries();
-    if (!available) {
-      list.replaceChildren(Object.assign(document.createElement("p"), { className: "cache-empty", textContent: "This browser does not expose saved model files." }));
-      if (totalEl) totalEl.textContent = "—";
-      return;
-    }
-    if (totalEl) totalEl.textContent = entries.length ? `${totalFormatted} · ${entries.length} file${entries.length === 1 ? "" : "s"}` : "None saved";
-    if (clearBtn) clearBtn.disabled = entries.length === 0;
-    if (!entries.length) {
-      list.replaceChildren(Object.assign(document.createElement("p"), { className: "cache-empty", textContent: "No voice models saved yet. Choose Kitten or Kokoro and press play to download one." }));
-      return;
-    }
-    list.replaceChildren();
-    const frag = document.createDocumentFragment();
-    for (const entry of entries) {
-      const row = document.createElement("div");
-      row.className = "cache-row";
-      const meta = document.createElement("div");
-      meta.className = "cache-meta";
-      const name = document.createElement("strong");
-      name.textContent = entry.label;
-      const url = document.createElement("small");
-      url.textContent = `${entry.formattedSize} · ${entry.shortUrl}`;
-      url.title = entry.url;
-      meta.append(name, url);
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "text-link text-link-danger";
-      del.textContent = "Remove";
-      del.setAttribute("aria-label", `Delete ${entry.label}`);
-      del.addEventListener("click", async () => {
-        del.disabled = true;
-        const prev = del.textContent;
-        del.textContent = "…";
-        try {
-          await deleteCacheEntry(entry.cacheName, entry.url);
-          clearModelConsentRecords();
-          // Reset worker so next play re-fetches cleanly
-          await resetNeuralWorker(new Error("Model cache entry deleted")).catch(() => {});
-          showToast(`${entry.label} removed`);
-          await refreshModelCacheUI();
-          await refreshSavedModels();
-        } catch (err) {
-          showToast(err.message || "Could not delete");
-          del.disabled = false;
-          del.textContent = prev;
-        }
-      });
-      row.append(meta, del);
-      frag.append(row);
-    }
-    list.append(frag);
-  } catch (err) {
-    list.replaceChildren(Object.assign(document.createElement("p"), { className: "cache-empty", textContent: err.message || "Could not read saved models." }));
-  }
-}
-
-function clearModelConsentRecords() {
-  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-    const key = localStorage.key(index);
-    if (key?.startsWith(`${STORAGE_PREFIX}model-consent:`)) localStorage.removeItem(key);
-  }
-}
-
-async function handleClearModelCache() {
-  const btn = elements.clearModelCache;
-  if (btn) btn.disabled = true;
-  if (!confirm("Remove all saved voice models? The next natural-voice play will download the model again.")) {
-    if (btn) btn.disabled = false;
-    return;
-  }
-  try {
-    await clearAllModelCaches();
-    clearModelConsentRecords();
-    await resetNeuralWorker(new Error("Model caches cleared")).catch(() => {});
-    showToast("Saved voice models removed");
-    await refreshModelCacheUI();
-    await refreshSavedModels();
-  } catch (err) {
-    showToast(err.message || "Could not clear saved models");
-  } finally {
-    if (btn) {
-      // re-enable via refresh
-      refreshModelCacheUI().catch(() => { btn.disabled = false; });
-    }
-  }
-}
-
-async function handleClearAudioCache() {
-  const btn = elements.clearAudioCache;
-  if (btn) btn.disabled = true;
-  try {
-    await clearTtsCache();
-    neuralPlayer.dropGeneratedAudio();
-    await refreshStorageLabel();
-    showToast("Generated audio cleared");
-  } catch (error) {
-    showToast(error.message || "Could not clear generated audio");
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function handleClearAllData() {
-  if (!confirm("Clear all Hear data? This removes your library, progress, voice choices, models, and generated audio, then reloads.")) return;
-  const btn = elements.clearAllData;
-  if (btn) btn.disabled = true;
-  try {
-    await clearTtsCache().catch(() => {});
-    await deleteTtsDatabase().catch(() => {});
-    // Clear model caches as well
-    await clearAllModelCaches().catch(() => {});
-    // Clear work cache DB
-    try {
-      indexedDB.deleteDatabase("hear-work-cache");
-    } catch {}
-    neuralPlayer.stop();
-    await resetNeuralWorker(new Error("Storage cleared")).catch(() => {});
-    // Wipe hearwiki:* localStorage keys
-    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith(STORAGE_PREFIX)) localStorage.removeItem(key);
-    }
-    // Also remove webgpu probe keys
-    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-      const key = localStorage.key(i);
-      if (key && key.includes("webgpu-probe")) localStorage.removeItem(key);
-    }
-    showToast("All Hear data cleared — reloading");
-    setTimeout(() => location.reload(), 600);
-  } catch (error) {
-    showToast(error.message || "Could not clear all data");
-    if (btn) btn.disabled = false;
   }
 }
 
@@ -2699,6 +2509,7 @@ function handleNeuralPosition(word) {
     updateActiveBlock(state.chunks[chunkIndex]);
   }
   updateProgress(word);
+  if (sleepTimer.reached(word)) return;
   const now = Date.now();
   if (!state.lastAudioSave || now - state.lastAudioSave > 5000) {
     state.lastAudioSave = now;
@@ -2785,7 +2596,10 @@ function setPlayerStatus(detail = "", { announce = true } = {}) {
 
 function setPlaybackState(nextState, detail = "") {
   const previousState = state.playback;
+  // Time before this change belongs to the old state.
+  sleepTimer.tick();
   state.playback = nextState;
+  if (nextState === "ended") sleepTimer.clear();
   elements.player.dataset.state = nextState;
   elements.player.setAttribute("aria-busy", String(nextState === "buffering"));
   setPlayerStatus(detail, { announce: previousState === nextState });
@@ -2875,7 +2689,7 @@ function speakChunk(runId) {
     savePosition();
     if (state.currentIndex >= state.chunks.length) {
       finishPlayback();
-    } else {
+    } else if (!sleepTimer.reached(state.chunks[state.currentIndex].startWord)) {
       speakChunk(runId);
     }
   };
@@ -2953,9 +2767,11 @@ function seekToIndex(index, preservePlaying = true, targetWord = null) {
     if (!play && state.playback !== "idle") setPlaybackState("paused");
     updateActiveBlock(state.chunks[state.currentIndex]);
     updateProgress(word);
+    retargetSleepTimer(word);
     savePosition();
     return;
   }
+  retargetSleepTimer(state.chunks[state.currentIndex]?.startWord);
   if (wasPlaying && preservePlaying) {
     startSpeechAt(state.currentIndex);
   } else {
@@ -2974,12 +2790,61 @@ function skipSeconds(seconds) {
     state.currentIndex = chunkIndexForWord(word);
     updateActiveBlock(state.chunks[state.currentIndex]);
     updateProgress(word);
+    retargetSleepTimer(word);
     savePosition();
     return;
   }
   const deltaWords = (WORDS_PER_MINUTE / 60) * state.rate * seconds;
   const target = Math.min(totalWords() - 1, Math.max(0, currentWordPosition() + deltaWords));
   seekToIndex(chunkIndexForWord(target), true, target);
+}
+
+// ── Sleep timer ─────────────────────────────────────────────────────────────
+
+function chapterEnd(word = currentWordPosition()) {
+  const chapter = state.chapters.findLast((candidate) => candidate.startWord <= word) || state.chapters[0];
+  return chapter ? chapter.startWord + chapter.wordCount : totalWords();
+}
+
+// "End of chapter" means the chapter being listened to, wherever that moves.
+function retargetSleepTimer(word) {
+  if (sleepTimer.mode === "chapter") sleepTimer.stopAtWord(chapterEnd(word));
+}
+
+function renderSleepTimer() {
+  const label = sleepLabel(sleepTimer);
+  if (elements.sleepLabel.textContent !== label) {
+    elements.sleepLabel.textContent = label;
+    elements.sleepLabel.hidden = !label;
+    elements.sleepButton.dataset.active = String(Boolean(label));
+    elements.sleepButton.setAttribute("aria-label", sleepTimer.mode === "chapter"
+      ? "Sleep timer, stops at the end of the chapter"
+      : label ? `Sleep timer, ${label} left` : "Sleep timer");
+  }
+  elements.sleepRunning.hidden = sleepTimer.mode === "off";
+  if (!elements.sleepSheet.open) return;
+  elements.sleepStatus.textContent = sleepTimer.mode === "chapter"
+    ? "Stops at the end of this chapter"
+    : `Stops in ${formatTime(Math.ceil(sleepTimer.remainingMs / 1000))}${state.playback === "playing" ? "" : ", counted while you listen"}`;
+}
+
+function openSleepSheet() {
+  const chapter = $('[data-sleep="chapter"]', elements.sleepOptions);
+  chapter.hidden = state.chapters.length < 2;
+  chapter.textContent = state.article?.kind === "book" ? "End of chapter" : "End of section";
+  elements.sleepSheet.showModal();
+  renderSleepTimer();
+}
+
+function startSleepTimer(choice) {
+  if (choice === "chapter") {
+    sleepTimer.stopAtWord(chapterEnd());
+    showToast(`Hear will stop at the end of this ${state.article?.kind === "book" ? "chapter" : "section"}.`);
+  } else {
+    sleepTimer.start(Number(choice));
+    showToast(`Hear will stop after ${choice === "60" ? "an hour" : `${choice} minutes`} of listening.`);
+  }
+  elements.sleepSheet.close();
 }
 
 // The sentence being read is marked with the CSS Custom Highlight API, so the
@@ -3138,12 +3003,6 @@ function updateMediaPosition(positionWords = currentWordPosition()) {
   }
 }
 
-function formatTime(totalSeconds) {
-  const seconds = Math.max(0, Math.round(totalSeconds || 0));
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 function savePosition() {
   if (!state.article) return;
   const progress = progressEntries();
@@ -3271,6 +3130,7 @@ function setRate(nextRate, restartSpeech = true) {
 function activateWork(work, { historyMode = "push" } = {}) {
   // The voice engine stays loaded between works; only playback resets.
   stopSpeech("idle");
+  if (sleepTimer.mode === "chapter") sleepTimer.clear();
   state.article = work;
   state.chunks = createSpeechChunks(work);
   const storedBackend = localStorage.getItem(`${STORAGE_PREFIX}tts-backend`);
@@ -3357,7 +3217,7 @@ function updateConnectionState() {
   if (offline || !state.catalogOffline) return;
   state.catalogOffline = false;
   if (state.discoveryMode === "books") loadCatalog();
-  else elements.catalogStatus.textContent = "You’re back online.";
+  else loadToday();
 }
 
 let inboxPromise = null;
@@ -3416,8 +3276,10 @@ async function loadArticle(rawInput, {
   const openOffline = async () => (await shareInbox()).openOffline(rawInput, { historyMode, queue: queueOffline, viaShortcut });
   if (!navigator.onLine) return openOffline();
 
-  if (!elements.startView.hidden) {
-    setDiscoveryMode("articles", { focus: false });
+  // A link typed on the start page stays in its box; one that opened Hear
+  // leaves the start page as it was.
+  if (!elements.startView.hidden && historyMode === "push") {
+    setDiscoveryMode("articles", { focus: false, refresh: false });
     elements.catalogQuery.value = rawInput.trim();
   }
 
@@ -3454,14 +3316,20 @@ async function loadArticle(rawInput, {
       && recoverableCodes.has(error.code)
     ) {
       elements.loadingDetail.textContent = "Checking public archives and open-access repositories";
-      const alternatives = await fetchRecoveryAlternatives(parsed.url, {
+      const recovery = await import("./recovery.js").catch(() => null);
+      const alternatives = !recovery ? [] : await recovery.fetchRecoveryAlternatives(parsed.url, {
         doi: error.doi || doiFromArticleUrl(parsed.url),
         includeArchive: error.code === "missing" || error.code === "unavailable",
         signal: controller.signal,
       }).catch(() => []);
       if (controller.signal.aborted || requestId !== state.contentRequestId) return;
       if (alternatives.length) {
-        showRecoveryOptions(alternatives, parsed.url);
+        recovery.showRecoveryOptions(alternatives, parsed.url, {
+          sheet: elements.recoverySheet,
+          description: elements.recoveryDescription,
+          options: elements.recoveryOptions,
+          openArticle: loadArticle,
+        });
         return null;
       }
     }
@@ -3472,11 +3340,21 @@ async function loadArticle(rawInput, {
   }
 }
 
-function showToast(message) {
-  elements.toast.textContent = message;
+function showToast(message, action = null) {
+  elements.toast.replaceChildren(message);
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      elements.toast.classList.remove("show");
+      action.run();
+    });
+    elements.toast.append(button);
+  }
   elements.toast.classList.add("show");
   window.clearTimeout(state.toastTimer);
-  state.toastTimer = window.setTimeout(() => elements.toast.classList.remove("show"), 3200);
+  state.toastTimer = window.setTimeout(() => elements.toast.classList.remove("show"), action ? 7000 : 3200);
 }
 
 function setBookmarklet() {
@@ -3614,6 +3492,8 @@ elements.brandLink.addEventListener("click", (event) => {
   navigateToLibrary();
 });
 elements.libraryButton.addEventListener("click", () => navigateToLibrary());
+elements.savedButton.addEventListener("click", () => navigateToSaved());
+$$("[data-open-library]").forEach((button) => button.addEventListener("click", () => navigateToSaved()));
 elements.nowPlayingButton.addEventListener("click", () => {
   showReaderView();
   if (state.article) history.pushState(routeStateForWork(state.article), "", routeForWork(state.article, location.pathname));
@@ -3630,7 +3510,6 @@ elements.catalogSearch.addEventListener("submit", (event) => {
   }
   state.catalogQuery = elements.catalogQuery.value;
   state.catalogTopic = "";
-  if (state.catalogSource === "saved") state.catalogSource = "all";
   $$('button[data-source]', elements.sourceSwitcher).forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.source === state.catalogSource));
   });
@@ -3661,7 +3540,6 @@ $$('button[data-topic]', elements.catalogTopics).forEach((button) => {
     state.catalogQuery = "";
     state.catalogTopic = button.dataset.topic;
     elements.catalogQuery.value = "";
-    if (state.catalogSource === "saved") state.catalogSource = "all";
     $$('button[data-topic]', elements.catalogTopics).forEach((topic) => {
       topic.setAttribute("aria-pressed", String(topic === button));
     });
@@ -3740,18 +3618,42 @@ if (elements.kittenVoiceSelect) {
     updateEngineUI();
   });
 }
-if (elements.clearAudioCache) elements.clearAudioCache.addEventListener("click", handleClearAudioCache);
 elements.offlineToggle.addEventListener("click", toggleOffline);
 window.addEventListener("online", updateConnectionState);
 window.addEventListener("offline", updateConnectionState);
 updateConnectionState();
-if (elements.clearAllData) elements.clearAllData.addEventListener("click", handleClearAllData);
-if (elements.refreshModelCache) elements.refreshModelCache.addEventListener("click", refreshModelCacheUI);
-if (elements.clearModelCache) elements.clearModelCache.addEventListener("click", handleClearModelCache);
+let storageSheetPromise = null;
+function loadStorageSheet() {
+  storageSheetPromise ||= import("./storage-sheet.js").then(({ createStorageSheet }) => createStorageSheet({
+    elements,
+    showToast,
+    neuralPlayer,
+    resetNeuralWorker,
+    refreshSavedModels,
+    forgetOpenWork: () => { state.article = null; },
+  }));
+  storageSheetPromise.catch(() => { storageSheetPromise = null; });
+  return storageSheetPromise;
+}
+elements.sleepButton.addEventListener("click", openSleepSheet);
+elements.sleepOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-sleep]");
+  if (button) startSleepTimer(button.dataset.sleep);
+});
+$("#sleep-extend").addEventListener("click", () => {
+  // From "end of chapter", five more minutes means a timer.
+  if (sleepTimer.mode === "chapter") sleepTimer.start(5);
+  else sleepTimer.extend(5);
+});
+$("#sleep-off").addEventListener("click", () => {
+  sleepTimer.clear();
+  elements.sleepSheet.close();
+  showToast("Sleep timer off.");
+});
 elements.advancedSettingsButton.addEventListener("click", () => {
   elements.voiceSheet.close();
   elements.advancedSheet.showModal();
-  refreshStorageLabel();
+  loadStorageSheet().then((sheet) => sheet.refresh()).catch(() => showToast("Storage details couldn’t load."));
 });
 elements.voiceSelect.addEventListener("change", () => {
   state.selectedVoice = state.voices.find((voice) => voice.voiceURI === elements.voiceSelect.value) || state.selectedVoice;
@@ -3826,9 +3728,9 @@ elements.neuralSheet.addEventListener("close", () => {
 elements.copyBookmarklet.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(elements.copyBookmarklet.dataset.code);
-    showToast("Safari shortcut copied");
+    showToast("Bookmarklet code copied");
   } catch {
-    showToast("Drag the orange button to Safari’s Favorites Bar.");
+    showToast("Drag the “Listen with Hear” button to Safari’s Favorites Bar.");
   }
 });
 
@@ -3850,11 +3752,11 @@ elements.shareButton.addEventListener("click", async () => {
 
 document.addEventListener("keydown", (event) => {
   const isTyping = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable;
-  if (
-    isTyping || !state.article || elements.voiceSheet.open || elements.advancedSheet.open || elements.setupSheet.open ||
-    elements.neuralSheet.open || elements.chaptersSheet.open
-  ) return;
+  // Browser shortcuts (⌘← is Back) and open sheets keep their keys.
+  if (isTyping || !state.article || event.metaKey || event.ctrlKey || event.altKey || $("dialog[open]")) return;
   if (event.code === "Space") {
+    // Space presses whatever button or link has focus.
+    if (event.target.closest?.("button, a, summary")) return;
     event.preventDefault();
     togglePlayback();
   } else if (event.code === "ArrowLeft") {
@@ -3890,10 +3792,56 @@ initMediaSession();
 elements.libraryButton.hidden = true;
 setDiscoveryMode("books", { focus: false });
 updateContinueListening();
+// Saves interrupted by closing Hear carry on.
+if (localStorage.getItem(`${STORAGE_PREFIX}save-queue`)) loadLibraryView().then((view) => view.run()).catch(() => {});
+
+// The catalogue entry behind a ?source=…&book=… link, or null.
+async function findBook(source, book) {
+  if (source === "collection") return (await loadCollectionModule()).findCollectionBook(book);
+  if (OPEN_LIBRARIES[source]) return (await loadOpenLibraryModule()).findOpenLibraryBook(source, book);
+  if (source === "standard") {
+    return {
+      id: `standard:${book}`,
+      source,
+      sourceLabel: "Standard Ebooks",
+      title: book.replaceAll("-", " "),
+      author: "Standard Ebooks",
+      description: "A carefully produced public-domain edition.",
+      sourceUrl: `https://standardebooks.org/ebooks/${book}`,
+    };
+  }
+  return {
+    id: `gutenberg:${book}`,
+    gutenbergId: book,
+    source: "gutenberg",
+    sourceLabel: "Project Gutenberg",
+    title: `Project Gutenberg #${book}`,
+    author: "Project Gutenberg",
+    description: "A public-domain edition from Project Gutenberg.",
+    sourceUrl: `https://www.gutenberg.org/ebooks/${book}`,
+  };
+}
+
+async function openBook(source, book, { historyMode }) {
+  const cached = await getCachedWork(`${source}:${book}`).catch(() => null);
+  // Offline, a book already prepared on this device still opens. Collection
+  // books are looked up either way, in case the file on the shelf changed.
+  const item = cached && source !== "collection" ? null : await findBook(source, book).catch(() => null);
+  if (isCurrentCachedWork(cached, item)) activateWork(cached, { historyMode });
+  else if (item) await loadCatalogItem(item, { historyMode });
+  else {
+    showToast(source === "collection" ? "That book isn’t in the collection." : "That book couldn’t be found.");
+    navigateToLibrary({ historyMode: "replace", scrollTop: false });
+  }
+}
 
 async function resolveCurrentRoute({ historyMode = "none", routeState = history.state } = {}) {
   if (routeState?.view === "library") {
     navigateToLibrary({ historyMode, scrollTop: false });
+    return;
+  }
+  if (routeState?.view === "saved") {
+    await navigateToSaved({ historyMode, scrollTop: false });
     return;
   }
 
@@ -3915,56 +3863,22 @@ async function resolveCurrentRoute({ historyMode = "none", routeState = history.
       ? `${safeLanguage(params.get("lang") || "en")}:${params.get("title")}`
       : ""
   );
-  const source = params.get("source");
-  const book = params.get("book");
   // The Send to Hear shortcut opens ?via=shortcut&url=… and copies the whole
   // article, for Paste, in case Hear is offline or there was no link.
   const viaShortcut = params.get("via") === "shortcut";
   if (input) {
-    await loadArticle(input, { historyMode, viaShortcut });
+    const linked = params.get("url") && bookFromUrl(input);
+    if (linked) await openBook(linked.source, linked.book, { historyMode });
+    else await loadArticle(input, { historyMode, viaShortcut });
     return;
   }
   if (viaShortcut) showToast("Tap “Paste a shared article” to open what you shared.");
-  if (source === "standard" && book) {
-    const cached = await getCachedWork(`standard:${book}`).catch(() => null);
-    if (cached) activateWork(cached, { historyMode });
-    else await loadCatalogItem({
-      id: `standard:${book}`,
-      source: "standard",
-      sourceLabel: "Standard Ebooks",
-      title: book.replaceAll("-", " "),
-      author: "Standard Ebooks",
-      description: "A carefully produced public-domain edition.",
-      sourceUrl: `https://standardebooks.org/ebooks/${book}`,
-    }, { historyMode });
+  if (params.get("view") === "library") {
+    await navigateToSaved({ historyMode, scrollTop: false });
     return;
   }
-  if (source === "collection" && /^[a-z0-9-]{1,80}$/.test(book || "")) {
-    const cached = await getCachedWork(`collection:${book}`).catch(() => null);
-    const item = await loadCollectionModule().then((collectionModule) => collectionModule.findCollectionBook(book), () => null);
-    // Offline, a book already prepared on this device still opens.
-    if (isCurrentCachedWork(cached, item)) activateWork(cached, { historyMode });
-    else if (item) await loadCatalogItem(item, { historyMode });
-    else {
-      showToast("That book isn’t in the collection.");
-      navigateToLibrary({ historyMode: "replace", scrollTop: false });
-    }
-    return;
-  }
-  if (source === "gutenberg" && /^\d+$/.test(book || "")) {
-    const item = {
-      id: `gutenberg:${book}`,
-      gutenbergId: book,
-      source: "gutenberg",
-      sourceLabel: "Project Gutenberg",
-      title: `Project Gutenberg #${book}`,
-      author: "Project Gutenberg",
-      description: "A public-domain edition from Project Gutenberg.",
-      sourceUrl: `https://www.gutenberg.org/ebooks/${book}`,
-    };
-    const cached = await getCachedWork(item.id).catch(() => null);
-    if (cached) activateWork(cached, { historyMode });
-    else await loadCatalogItem(item, { historyMode });
+  if (isBookId(params.get("source"), params.get("book"))) {
+    await openBook(params.get("source"), params.get("book"), { historyMode });
     return;
   }
   navigateToLibrary({ historyMode, scrollTop: false });

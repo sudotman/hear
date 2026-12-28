@@ -6,19 +6,22 @@ hear is a private, browser-based listening library for web articles, public-doma
 
 ## what it supports
 
-- browse standard ebooks and project gutenberg catalogs
+- browse standard ebooks, project gutenberg, [wikisource](https://en.wikisource.org/) (volunteer-proofread editions) and [openstax](https://openstax.org/) (textbooks, without the exercises)
+- start from today on wikipedia: the featured article, then what people are reading
 - listen to **satyam's collection**, my own epubs and pdfs, published from [sudotman/shelf](https://github.com/sudotman/shelf)
 - open wikipedia articles without citation markers, references, tables, or navigation furniture in the narration
 - paste a public article URL from across the web and turn its Reader View-style text into listening copy
 - recover missing public pages through an attributed [Internet Archive](https://archive.org/) snapshot, and find authorized open research copies from [arXiv](https://arxiv.org/) or [Europe PMC](https://europepmc.org/)
 - import epub 2 and epub 3 files, including metadata, covers, reading order, chapters, lists, and table-based dramatic dialogue
 - import research papers and other selectable-text pdfs locally, with basic two-column reading order and reference-section removal; scanned pdfs currently need OCR before import
-- save works to my library and continue up to four recent works
+- save articles and books to **my library** without opening them: press save on any book or search result, or paste a handful of links at once. saves run in the background, survive a reload, and wait for a connection when you're offline
+- sort my library by date, title or length, filter it by articles, books, in progress, not started or finished, and undo a removal
+- set a **sleep timer** for 5 to 60 minutes of listening, or for the end of the chapter. it keeps your place, and fades out where the browser allows it (not on ios)
 - navigate by chapter, seek through a work, change playback speed, skip 15 seconds, and resume saved progress
 - use media session controls and a real `<audio>` element for natural-voice playback on iphone control center and the lock screen
 - install it as an app and use it offline, and send links, text, saved pages and documents to it from the share sheet
 
-catalog metadata comes from the public catalogs. standard ebooks uses its compatible epub editions. project gutenberg text is loaded from the corresponding [gitenberg](https://www.gitenberg.org/) mirror and remains linked to the original [gutenberg](https://www.gutenberg.org/) edition.
+catalog metadata comes from the public catalogs. standard ebooks uses its compatible epub editions. project gutenberg text is loaded from the corresponding [gitenberg](https://www.gitenberg.org/) mirror and remains linked to the original [gutenberg](https://www.gutenberg.org/) edition. wikisource books are downloaded whole from its own epub exporter, and openstax books are read section by section from its public archive. links to a book page at any of these sources open the book itself.
 
 ## offline and sharing
 

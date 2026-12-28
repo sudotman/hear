@@ -170,7 +170,7 @@ export function showCollectionSource(collection) {
   source.hidden = false;
   // Book searches include the collection; the Books tab reads data-books.
   const hint = byId("discovery-hint");
-  const booksHint = `Searches ${collection.title}, Standard Ebooks, and Project Gutenberg.`;
+  const booksHint = `Searches ${collection.title}, Standard Ebooks, Project Gutenberg, Wikisource, and OpenStax.`;
   if (hint.textContent === hint.dataset.books) hint.textContent = booksHint;
   hint.dataset.books = booksHint;
 }

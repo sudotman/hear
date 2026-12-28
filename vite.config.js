@@ -6,6 +6,7 @@ import { allowedCoverUrl } from "./cover-policy.js";
 import { standardCatalogSource } from "./standard-catalog-policy.js";
 import { onRequestGet as handleArticleRequest } from "./functions/article.js";
 import { onRequestGet as handleRecoveryRequest } from "./functions/recover.js";
+import { onRequestGet as handleLibraryRequest } from "./functions/library.js";
 
 // Vite plugin to ensure WebKit compatibility: phonemizer's bundled
 // espeak-ng data loader uses `for await (const x of readableStream)`
@@ -161,6 +162,25 @@ function localRecoveryProxy() {
   };
 }
 
+function localLibraryProxy() {
+  return {
+    name: "hear-local-library-proxy",
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const requestUrl = new URL(request.url || "/", "http://localhost");
+        if (requestUrl.pathname !== "/library") {
+          next();
+          return;
+        }
+        const result = await handleLibraryRequest({ request: new Request(requestUrl.href) });
+        response.statusCode = result.status;
+        result.headers.forEach((value, name) => response.setHeader(name, value));
+        response.end(Buffer.from(await result.arrayBuffer()));
+      });
+    },
+  };
+}
+
 // Writes this build's file list into dist/sw.js so the service worker can
 // precache the app shell for offline use. The neural runtime (ONNX Runtime
 // WASM, espeak-ng, transformers.js) is left out of the precache: it is cached
@@ -242,6 +262,7 @@ export default defineConfig({
     localCatalogProxy(),
     localArticleProxy(),
     localRecoveryProxy(),
+    localLibraryProxy(),
     hearServiceWorkerManifest(),
     shortcutDownloadHeaders(),
   ],

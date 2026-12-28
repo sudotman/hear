@@ -781,6 +781,7 @@ body.library-open .header-search {
 .discovery-note {
   display: flex;
   min-height: 44px;
+  padding-top: 8px;
   gap: 4px 20px;
   align-items: center;
   justify-content: space-between;
@@ -798,11 +799,37 @@ body.library-open .header-search {
   margin-top: clamp(40px, 6vh, 64px);
 }
 
-.continue-listening h2 {
-  padding: 12px 0 4px;
+.library-hero-inner > .continue-listening ~ .continue-listening {
+  margin-top: 36px;
+}
+
+.shelf-head,
+.continue-listening > h2,
+.save-queue > h2 {
   border-top: 1px solid var(--ink);
+}
+
+.shelf-head {
+  display: flex;
+  min-height: 44px;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.shelf-head .text-link {
+  font-size: 13px;
+}
+
+.continue-listening h2,
+.save-queue > h2 {
+  padding: 12px 0 4px;
   font-size: 13px;
   font-weight: 600;
+}
+
+.shelf-head h2 {
+  padding: 0;
 }
 
 .continue-list {
@@ -842,6 +869,10 @@ body.library-open .header-search {
   font-family: var(--serif);
   font-size: 20px;
   box-shadow: 0 0 0 1px rgba(23, 23, 22, 0.08);
+}
+
+.continue-cover > * {
+  grid-area: 1 / 1;
 }
 
 .continue-cover i {
@@ -1010,8 +1041,8 @@ body.library-open .header-search {
   content: ". ";
 }
 
-/* Topics browse the public catalogs, so they step aside for the collection. */
-.catalog-controls:has(#collection-source[aria-pressed="true"]) #catalog-topics {
+/* Topics browse the public catalogs; the collection and OpenStax have their own shelves. */
+.catalog-controls:has(:is(#collection-source, [data-source="openstax"])[aria-pressed="true"]) #catalog-topics {
   visibility: hidden;
 }
 
@@ -1249,6 +1280,279 @@ body.library-open .header-search {
 
 .remove-book:hover {
   background: var(--danger);
+}
+
+/* Save sits on the cover's corner: quiet until the card is used, always
+   there for touch, and solid once the work is saved. */
+.save-button {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  right: 0;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  color: #fff;
+  background: transparent;
+}
+
+.save-button .icon {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 50%;
+  background: rgba(23, 23, 22, 0.62);
+  transition: background-color 160ms ease;
+}
+
+.save-button:hover .icon,
+.save-button[data-save-state="saved"] .icon {
+  background: rgba(23, 23, 22, 0.9);
+}
+
+.save-button[data-save-state="saved"] .save-outline {
+  fill: currentColor;
+}
+
+.save-button[data-save-state="saving"] .icon {
+  animation: pulse 900ms ease-in-out infinite alternate;
+}
+
+@media (hover: hover) {
+  .save-button:not(.save-button-labelled, [data-save-state="saved"], [data-save-state="saving"]) {
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+
+  .book-item:hover .save-button,
+  .save-button:focus-visible {
+    opacity: 1 !important;
+  }
+}
+
+.save-button-labelled {
+  position: static;
+  display: inline-flex;
+  width: auto;
+  min-width: 92px;
+  padding: 0 12px 0 8px;
+  gap: 4px;
+  flex: 0 0 auto;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.save-button-labelled:hover {
+  border-color: var(--ink);
+}
+
+.save-button-labelled .icon,
+.save-button-labelled:hover .icon,
+.save-button-labelled[data-save-state="saved"] .icon {
+  background: none;
+}
+
+.save-button-labelled[data-save-state="saved"] {
+  color: var(--accent-ink);
+}
+
+/* ── My library ──────────────────────────────────────────────────────────── */
+
+.saved-view {
+  width: min(100%, 960px);
+  min-height: calc(100svh - var(--header-height));
+  margin: 0 auto;
+  padding: clamp(32px, 6vh, 64px) var(--gutter) 96px;
+  animation: fade-in 300ms ease both;
+}
+
+.saved-head {
+  display: flex;
+  gap: 4px 24px;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.saved-head h1 {
+  font-family: var(--serif);
+  font-size: clamp(34px, 4vw, 48px);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+
+.saved-head p {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.saved-add {
+  margin-top: 24px;
+}
+
+.saved-hint {
+  padding: 12px 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.save-queue {
+  margin-top: 28px;
+}
+
+.save-mark {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+[data-status="saving"] .save-mark {
+  border-top-color: var(--accent);
+  animation: spin 800ms linear infinite;
+}
+
+[data-status="failed"] .save-mark {
+  border-color: var(--danger);
+}
+
+[data-status="failed"] .inbox-copy small {
+  color: var(--danger);
+  white-space: normal;
+}
+
+.saved-controls {
+  display: flex;
+  margin-top: 36px;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.saved-tools {
+  display: flex;
+  gap: 12px;
+}
+
+.saved-tools input,
+.saved-tools select {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.saved-tools input {
+  width: 200px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--paper-raised);
+}
+
+.saved-list {
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.saved-list:empty {
+  display: none;
+}
+
+.saved-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.saved-open {
+  display: flex;
+  min-width: 0;
+  padding: 14px 0;
+  gap: 16px;
+  flex: 1;
+  align-items: center;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.saved-open .continue-cover {
+  flex: 0 0 auto;
+}
+
+.saved-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.saved-copy strong {
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-open:hover strong {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.saved-copy small {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-copy .continue-track {
+  display: block;
+  max-width: 260px;
+  margin: 7px 0 4px;
+}
+
+.saved-facts {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.saved-facts > span + span::before {
+  content: " · ";
+}
+
+.saved-remove {
+  color: var(--ink-3);
+}
+
+.saved-remove:hover {
+  color: var(--danger);
+}
+
+.saved-empty {
+  max-width: 52ch;
+  padding: 40px 0;
+  color: var(--ink-2);
+  font-family: var(--serif);
+  font-size: 19px;
 }
 
 .load-more {
@@ -1934,7 +2238,7 @@ body.library-open .header-search {
 
 .timeline {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) minmax(44px, auto);
   gap: 8px;
   align-items: center;
   color: var(--ink-3);
@@ -1982,6 +2286,11 @@ body.library-open .header-search {
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sleep-button[data-active="true"] {
+  color: var(--accent-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2097,6 +2406,11 @@ body.library-open .header-search {
 
 /* Sheets focus their title on open (announced by screen readers) rather
    than the close button, which WebKit would draw a focus ring around. */
+.sheet-head h2 {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .sheet-head h2:focus {
   outline: none;
 }
@@ -2411,6 +2725,46 @@ body.library-open .header-search {
 .safari-voice-tip {
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+
+.sleep-running {
+  display: flex;
+  padding: 16px 24px;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.sleep-running p {
+  min-width: 100%;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sleep-options {
+  display: grid;
+  padding: 18px 24px calc(24px + env(safe-area-inset-bottom));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sleep-options button {
+  min-height: 52px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.sleep-options button:hover {
+  border-color: var(--ink);
+}
+
+.sleep-options [data-sleep="chapter"] {
+  grid-column: 1 / -1;
 }
 
 .chapter-list {
@@ -2738,6 +3092,7 @@ kbd {
   z-index: 100;
   top: calc(var(--header-height) + 12px);
   left: 50%;
+  width: max-content;
   max-width: min(560px, calc(100vw - 32px));
   padding: 11px 16px;
   border-radius: var(--radius);
@@ -2746,13 +3101,28 @@ kbd {
   box-shadow: var(--shadow-pop);
   font-size: 14px;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transform: translate(-50%, -8px);
-  transition: opacity 180ms ease, transform 180ms var(--ease);
+  transition: opacity 180ms ease, transform 180ms var(--ease), visibility 180ms;
+}
+
+.toast button {
+  min-height: 44px;
+  margin: -11px -12px -11px 8px;
+  padding: 0 12px;
+  border: 0;
+  color: inherit;
+  background: none;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .toast.show {
   opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
   transform: translate(-50%, 0);
 }
 
@@ -2815,6 +3185,12 @@ kbd {
 
 /* ── Responsive ──────────────────────────────────────────────────────────── */
 
+@media (max-width: 1500px) {
+  .player-option-label {
+    display: none;
+  }
+}
+
 @media (max-width: 1240px) {
   :root {
     --grid-cols: 5;
@@ -2844,7 +3220,6 @@ kbd {
     grid-template-columns: minmax(160px, 1fr) minmax(280px, 1.4fr) auto;
   }
 
-  .player-option-label,
   .voice-label {
     display: none;
   }
@@ -2863,7 +3238,7 @@ kbd {
 @media (max-width: 820px) {
   :root {
     --header-height: 52px;
-    --player-height: 112px;
+    --player-height: 138px;
     --grid-cols: 3;
   }
 
@@ -2886,6 +3261,33 @@ kbd {
 
   .header-link {
     padding: 0 10px;
+  }
+
+  .label-wide {
+    display: none;
+  }
+
+  .saved-tools {
+    width: 100%;
+  }
+
+  .saved-tools label:first-child {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .saved-tools input {
+    width: 100%;
+  }
+
+  .saved-tools select {
+    width: 164px;
+  }
+
+  #saved-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .catalog-search {
@@ -3018,8 +3420,8 @@ kbd {
   .player {
     padding: 8px max(12px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto;
-    gap: 4px 8px;
+    grid-template-rows: auto auto auto;
+    gap: 2px 8px;
   }
 
   .transport {
@@ -3032,16 +3434,17 @@ kbd {
     gap: 2px;
   }
 
+  /* A row to itself: on a long book, a few pixels of track are minutes. */
   .timeline {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 2;
-    grid-template-columns: 38px minmax(0, 1fr) 38px;
-    gap: 6px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px;
   }
 
   .player-options {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: 1 / -1;
+    grid-row: 3;
     gap: 0;
     justify-content: space-between;
   }
@@ -3079,6 +3482,8 @@ kbd {
   .sheet-section,
   .sheet-foot,
   .sheet-lede,
+  .sleep-running,
+  .sleep-options,
   .download-summary,
   .recovery-options,
   .sheet-note {
@@ -3103,6 +3508,11 @@ kbd {
 @media (max-width: 560px) {
   :root {
     --grid-cols: 2;
+  }
+
+  /* My library shows Import too; the logo already leads back to browsing. */
+  .header-actions:has(#import-button:not([hidden])) #library-button {
+    display: none;
   }
 
   .catalog-heading {

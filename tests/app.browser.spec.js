@@ -30,24 +30,71 @@ async function mockWikipedia(page) {
     contentType: "image/png",
     body: imageBytes,
   }));
+  await page.route("**/w/rest.php/v1/search/page**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ pages: ["Test Work", "Second Work"].map((title) => ({ key: title.replace(" ", "_"), title, description: `About ${title}` })) }),
+  }));
+  await page.route("**/api/rest_v1/feed/featured/**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      tfa: { titles: { normalized: "Featured Work" }, namespace: { id: 0 }, description: "Today’s pick" },
+      mostread: { articles: [{ titles: { normalized: "Popular Work" }, namespace: { id: 0 } }, { titles: { normalized: "Deaths in 2026" }, namespace: { id: 0 } }] },
+    }),
+  }));
 }
 
+// Speech that starts at once and ends when the test says so.
+async function mockSpeech(page) {
+  await page.addInitScript(() => {
+    class TestUtterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    let current = null;
+    window.isSpeaking = () => Boolean(current);
+    window.finishUtterance = () => {
+      const finished = current;
+      current = null;
+      finished?.onend?.();
+    };
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, value: TestUtterance });
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        paused: false,
+        cancel() { current = null; },
+        pause() { this.paused = true; },
+        resume() { this.paused = false; },
+        getVoices() { return []; },
+        speak(utterance) {
+          current = utterance;
+          setTimeout(() => utterance.onstart?.(), 0);
+        },
+        addEventListener() {},
+      },
+    });
+  });
+}
+
+const GUTENBERG_FEED = (entry) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">${entry}</feed>`;
+
 async function mockGutenbergBook(page) {
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  await page.route("https://www.gutenberg.org/ebooks/search.opds/**", (route) => route.fulfill({
+    headers: cors,
+    contentType: "application/atom+xml",
+    body: GUTENBERG_FEED('<entry><id>https://www.gutenberg.org/ebooks/1727.opds</id><title>The Odyssey</title><content type="text">Homer</content></entry>'),
+  }));
+  await page.route("https://www.gutenberg.org/ebooks/1727.opds", (route) => route.fulfill({
+    headers: cors,
+    contentType: "application/atom+xml",
+    body: GUTENBERG_FEED('<entry><title>The Odyssey</title><author><name>Homer</name></author><dcterms:language>en</dcterms:language></entry>'),
+  }));
   const coverBytes = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     "base64",
   );
-  await page.route("https://gutendex.com/books/1727/", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({
-      id: 1727,
-      title: "The Odyssey",
-      authors: [{ name: "Homer" }],
-      summaries: ["An ancient voyage home."],
-      languages: ["en"],
-      formats: { "image/jpeg": "https://www.gutenberg.org/cache/epub/1727/pg1727.cover.medium.jpg" },
-    }),
-  }));
   await page.route(/\/cover\?url=/, (route) => route.fulfill({
     contentType: "image/png",
     body: coverBytes,
@@ -189,6 +236,9 @@ async function mockCollection(page) {
   }));
 }
 
+// Play starts speech a moment after the click.
+const speaking = (page) => expect.poll(() => page.evaluate(() => window.isSpeaking())).toBe(true);
+
 test.beforeEach(async ({ page }) => {
   const errors = [];
   browserErrors.set(page, errors);
@@ -250,33 +300,21 @@ test("keeps neural models idle until explicit download consent", async ({ page }
 });
 
 test("offers a return to the current passage after scrolling away", async ({ page }) => {
-  await page.addInitScript(() => {
-    class TestUtterance {
-      constructor(text) {
-        this.text = text;
-      }
-    }
-    const speech = {
-      paused: false,
-      cancel() {},
-      pause() { this.paused = true; },
-      resume() { this.paused = false; },
-      getVoices() { return []; },
-      speak(utterance) { setTimeout(() => utterance.onstart?.(), 0); },
-      addEventListener() {},
-    };
-    Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, value: TestUtterance });
-    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: speech });
-  });
-
+  await mockSpeech(page);
   await page.goto("/?lang=en&title=Test%20Work");
   await page.locator("#seek-range").evaluate((range) => {
     range.value = "350";
     range.dispatchEvent(new Event("input", { bubbles: true }));
     range.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await page.locator("#reader footer").scrollIntoViewIfNeeded();
+  // Pressing play brings the current passage into view; then scroll away.
   await page.locator("#play-button").click();
+  await speaking(page);
+  await expect(page.locator("#article-copy .is-speaking")).toBeInViewport();
+  // Room to scroll in, however short the fixture is.
+  await page.addStyleTag({ content: "#reader footer { margin-top: 200vh; }" });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
 
   await expect(page.locator("#jump-to-current")).toBeVisible();
   await page.locator("#jump-to-current").click();
@@ -288,29 +326,7 @@ test("offers a return to the current passage after scrolling away", async ({ pag
 });
 
 test("marks the sentence being read inside the speaking paragraph", async ({ page }) => {
-  await page.addInitScript(() => {
-    class TestUtterance {
-      constructor(text) {
-        this.text = text;
-      }
-    }
-    const spoken = [];
-    const speech = {
-      paused: false,
-      cancel() {},
-      pause() { this.paused = true; },
-      resume() { this.paused = false; },
-      getVoices() { return []; },
-      speak(utterance) {
-        spoken.push(utterance);
-        setTimeout(() => utterance.onstart?.(), 0);
-      },
-      addEventListener() {},
-    };
-    window.finishUtterance = () => spoken.at(-1)?.onend?.();
-    Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, value: TestUtterance });
-    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: speech });
-  });
+  await mockSpeech(page);
   await mockWikipedia(page);
   await page.route("**/w/rest.php/v1/page/**/html", (route) => route.fulfill({
     contentType: "text/html",
@@ -325,6 +341,7 @@ test("marks the sentence being read inside the speaking paragraph", async ({ pag
   await page.goto("/?lang=en&title=Test%20Work");
   test.skip(!(await page.evaluate(() => typeof Highlight === "function" && "highlights" in CSS)), "No CSS Custom Highlight API");
   await page.locator("#play-button").click();
+  await speaking(page);
   await expect.poll(highlighted).toBe("");
 
   await page.evaluate(() => window.finishUtterance());
@@ -338,11 +355,7 @@ test("marks the sentence being read inside the speaking paragraph", async ({ pag
   );
 });
 
-test("opens a Gutenberg book without requesting browser-blocked OPDS metadata", async ({ page }) => {
-  const opdsRequests = [];
-  page.on("request", (request) => {
-    if (/gutenberg\.org\/ebooks\/\d+\.opds/i.test(request.url())) opdsRequests.push(request.url());
-  });
+test("opens a Gutenberg book from its mirrored text", async ({ page }) => {
   await mockGutenbergBook(page);
 
   await page.goto("/?source=gutenberg&book=1727");
@@ -358,7 +371,6 @@ test("opens a Gutenberg book without requesting browser-blocked OPDS metadata", 
   await expect(page.locator("#article-copy")).not.toContainText("FOOTNOTES");
   await expect(page.locator("#article-copy")).not.toContainText("Notes must not become listening copy.");
   await expect(page.locator("#article-copy")).not.toContainText(/story\s+1/);
-  expect(opdsRequests).toEqual([]);
 });
 
 test("does not repeat paragraphs nested inside EPUB blockquotes", async ({ page }) => {
@@ -438,20 +450,6 @@ test("makes books and articles obvious from the homepage and displays catalog co
     contentType: "text/html",
     body: '<div class="ebooks-list"></div>',
   }));
-  await page.route("https://gutendex.com/books/?**", (route) => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({
-      results: [{
-        id: 1727,
-        title: "The Odyssey",
-        authors: [{ name: "Homer" }],
-        summaries: ["An ancient voyage home."],
-        languages: ["en"],
-        formats: { "image/jpeg": "https://www.gutenberg.org/cache/epub/1727/pg1727.cover.medium.jpg" },
-      }],
-    }),
-  }));
-
   await page.goto("/");
   await expect(page.getByRole("tab", { name: "Books" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Open The Odyssey by Homer" }).locator("img")).toBeVisible();
@@ -509,4 +507,120 @@ test("mobile player controls meet a 44px touch target", async ({ page }, testInf
     expect(box.width, `${selector} width`).toBeGreaterThanOrEqual(44);
     expect(box.height, `${selector} height`).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("saves articles to My library without opening them, and undoes a removal", async ({ page }) => {
+  await page.goto("/?view=library");
+  await expect(page.getByRole("heading", { name: "My library", level: 1 })).toBeVisible();
+  await expect(page.locator("#saved-empty")).toBeVisible();
+
+  await page.locator("#save-query").fill("work");
+  await page.locator("#save-query").press("Enter");
+  await page.getByRole("button", { name: "Save Test Work to My library" }).click();
+  const row = page.locator("#saved-list .saved-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Not started");
+  // Still on the page, with the result marked as saved.
+  await expect(page.locator("#reader")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Test Work is in My library. Remove it" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#saved-count")).toHaveText("1");
+
+  await page.getByRole("button", { name: "Remove Test Work from My library" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row).toHaveCount(1);
+
+  // It was saved with its text, so it opens with no connection to Wikipedia.
+  await page.route("**/w/rest.php/v1/page/**/html", (route) => route.abort());
+  await page.reload();
+  await page.locator("#saved-list .saved-open").click();
+  await expect(page.getByRole("heading", { name: "Test Work", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("#saved-view")).toBeVisible();
+});
+
+test("keeps a failed save in the queue across a reload, and tries it again", async ({ page }) => {
+  let failing = true;
+  await page.route("**/w/rest.php/v1/page/**/html", (route) => (failing
+    ? route.fulfill({ status: 503, contentType: "text/html", body: "busy" })
+    : route.fulfill({ contentType: "text/html", body: '<section data-mw-section-id="0"><p>A paragraph long enough to be worth listening to.</p></section>' })));
+  await page.goto("/?view=library");
+  await page.locator("#save-query").fill("https://en.wikipedia.org/wiki/Test_Work");
+  await page.locator("#save-query").press("Enter");
+  await expect(page.locator("#save-queue-list")).toContainText("Wikipedia didn’t respond");
+  browserErrors.get(page).length = 0; // the 503 above
+  failing = false;
+  await page.reload();
+  await page.getByRole("button", { name: "Try saving Test Work again" }).click();
+  await expect(page.locator("#saved-list .saved-row")).toHaveCount(1);
+  await expect(page.locator("#save-queue")).toBeHidden();
+});
+
+test("the sleep timer counts down, and can stop at the end of a section", async ({ page }) => {
+  await mockSpeech(page);
+  await page.goto("/?lang=en&title=Test%20Work");
+  const player = page.locator("#player");
+
+  await page.getByRole("button", { name: "Sleep timer" }).click();
+  await page.getByRole("button", { name: "15 min" }).click();
+  await expect(page.locator("#sleep-button")).toHaveAttribute("aria-label", "Sleep timer, 15 min left");
+  await page.locator("#sleep-button").click();
+  await expect(page.locator("#sleep-status")).toContainText("counted while you listen");
+  await page.getByRole("button", { name: "5 more minutes" }).click();
+  await expect(page.locator("#sleep-label")).toHaveText("20 min");
+  await page.getByRole("button", { name: "End of section" }).click();
+
+  await page.locator("#play-button").click();
+  await expect(player).toHaveAttribute("data-state", "playing");
+  // The title, then the opening paragraph; the next section must not start.
+  await speaking(page);
+  await page.evaluate(() => window.finishUtterance());
+  await expect(player).toHaveAttribute("data-state", "playing");
+  await page.evaluate(() => window.finishUtterance());
+  await expect(player).toHaveAttribute("data-state", "paused");
+  await expect(page.locator("#sleep-label")).toBeHidden();
+  await expect(page.locator("#now-section")).toContainText("Background");
+  await page.locator("#play-button").click();
+  await expect(player).toHaveAttribute("data-state", "playing");
+});
+
+test("Space presses the focused button instead of toggling playback", async ({ page }) => {
+  await mockSpeech(page);
+  await page.goto("/?lang=en&title=Test%20Work");
+  await expect(page.locator("#player")).toBeVisible();
+  await page.locator("#sleep-button").focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("#sleep-sheet")).toBeVisible();
+  await expect(page.locator("#player")).toHaveAttribute("data-state", "idle");
+});
+
+test("fills the Articles tab with today’s reading", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Articles" }).click();
+  await expect(page.locator("#catalog-title")).toHaveText("Today on Wikipedia");
+  await expect(page.locator(".book-card h3")).toHaveText(["Featured Work", "Popular Work"]);
+});
+
+test("opens a Wikisource book from its catalogue, twice in one visit", async ({ page }) => {
+  await page.route("https://en.wikisource.org/w/api.php**", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify(new URL(route.request().url()).searchParams.get("list") === "allpages"
+      ? { query: { allpages: [] } }
+      : { query: { pages: {
+        1: { index: 1, title: "Pride and Prejudice (1817)", description: "novel by Jane Austen" },
+        2: { index: 2, title: "Emma (1816)", description: "novel by Jane Austen" },
+        3: { index: 3, title: "Emma", categories: [{ title: "Category:Versions pages" }] },
+      } } }),
+  }));
+  await page.route(/\/library\?source=wikisource/, (route) => route.fulfill({ contentType: "application/epub+zip", body: standardEpubFixture() }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Wikisource" }).click();
+  await expect(page.locator(".book-item")).toHaveCount(2);
+  await page.getByRole("button", { name: "Open Pride and Prejudice by Jane Austen" }).click();
+  await expect(page.locator("#article-kicker")).toHaveText("Wikisource · listening edition");
+  await expect(page).toHaveURL(/source=wikisource&book=Pride_and_Prejudice/);
+  // Safari can refuse to start the same worker script again (epub-client.js).
+  await page.goBack();
+  await page.getByRole("button", { name: "Open Emma by Jane Austen" }).click();
+  await expect(page).toHaveURL(/book=Emma/);
 });

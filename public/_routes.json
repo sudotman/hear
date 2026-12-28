@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/article", "/catalog", "/cover", "/recover"],
+  "include": ["/article", "/catalog", "/cover", "/library", "/recover"],
   "exclude": []
 }
