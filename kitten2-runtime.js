@@ -1,8 +1,8 @@
 // Kitten TTS 2 (KittenML, Apache-2.0) Nano / Pico / Mini, English, on plain
 // onnxruntime-web WASM. Synthesis follows kittenml's kittentts2_tiny/model.py:
-// tokens [0] + phonemes + [10] + [0], the voice pack row for the token count,
-// `input_ids, style, speed -> waveform, durations`, the end token's frames cut,
-// 5 ms fades.
+// tokens [0] + phonemes + [10] + [0], the voice pack row for the token count
+// (short inputs: see MIN_STYLE_ROW), `input_ids, style, speed -> waveform, durations`,
+// the end token's frames cut, 5 ms fades.
 //
 // Text frontend: the models were trained on misaki's English G2P (its gold
 // and silver lexicons, then CMUdict, then a small BART for unknown words), as
@@ -25,6 +25,17 @@ import misakiLexiconUrl from "./g2p/misaki-us.json?url";
 
 const CACHE_NAME = "kitten2-cache";
 const END_TOKEN = 10;
+// The voice pack holds one style row per input length, and a short input on
+// its own row comes out in another voice (Edith two to three semitones high).
+// kittenml reads whole passages, so its short sentences sit inside a longer
+// input; Hear reads one sentence at a time. So an input shorter than
+// MIN_STYLE_ROW tokens is read after CONTEXT_LEAD, in one pass, and only its
+// own frames are kept (the durations output says where it starts). Measured
+// against the same sentences read inside their paragraph, this matches their
+// pitch and pace; a longer row on its own fixed the pitch but slowed them.
+const MIN_STYLE_ROW = 60;
+const CONTEXT_LEAD = "The room was quiet, and the evening light fell softly across the open pages of the book";
+const CUT_SEARCH_FRAMES = 8;
 export const KITTEN2_MODELS = ["KittenML/kitten-tts-2-nano", "KittenML/kitten-tts-2-mini", "KittenML/kitten-tts-2-pico"];
 
 // misaki.espeak.EspeakFallback.E2M and its American clean-up, for espeak
@@ -70,6 +81,7 @@ export class Kitten2Runtime {
     this.session = null;
     this.lexicon = null;
     this.misaki = null;
+    this.contextLead = null;
     this.vocab = null;
     this.voices = null;
     this.config = null;
@@ -184,7 +196,17 @@ export class Kitten2Runtime {
     const pack = this.voices[key];
     if (!pack) throw new Error(`Kitten TTS 2 voice “${voice}” is unavailable.`);
     onStage?.("phonemize");
-    const ids = this.tokens(await this.phonemes(text));
+    const phonemes = await this.phonemes(text);
+    let ids = this.tokens(phonemes);
+    // Tokens of context before the text (see MIN_STYLE_ROW).
+    let lead = 0;
+    if (ids.length - 1 < MIN_STYLE_ROW) {
+      // A fragment of a split sentence continues a clause, a sentence follows one.
+      this.contextLead ??= await this.phonemes(CONTEXT_LEAD);
+      const context = `${this.contextLead}${/^[^A-Za-z]*[a-z]/.test(text) ? "," : "."} `;
+      lead = this.tokens(context).length - 3;
+      ids = this.tokens(context + phonemes);
+    }
     const [rows, width] = pack.shape;
     const row = Math.min(ids.length - 1, rows - 1);
     onStage?.("synthesize");
@@ -199,7 +221,23 @@ export class Kitten2Runtime {
     const total = durations.reduce((sum, value) => sum + value, 0);
     const perFrame = Math.max(1, Math.round(wave.length / Math.max(total, 1)));
     const trail = Math.max(0, durations.at(-1) - 1) * perFrame;
-    let audio = trail + perFrame < wave.length ? wave.slice(0, wave.length - trail) : wave.slice();
+    // The start token and the context's tokens come first. The audio runs two
+    // or three frames ahead of the durations, so cut at the quietest frame of
+    // the pause just before the text, not at its first frame.
+    let start = 0;
+    if (lead) {
+      const boundary = durations.slice(0, lead + 1).reduce((sum, value) => sum + value, 0);
+      let lowest = Infinity;
+      for (let frame = Math.max(0, boundary - CUT_SEARCH_FRAMES); frame <= boundary; frame += 1) {
+        let energy = 0;
+        for (let index = frame * perFrame; index < (frame + 1) * perFrame && index < wave.length; index += 1) energy += wave[index] * wave[index];
+        if (energy < lowest) {
+          lowest = energy;
+          start = frame * perFrame;
+        }
+      }
+    }
+    let audio = wave.slice(start, start + trail + perFrame < wave.length ? wave.length - trail : wave.length);
     for (let index = 0; index < audio.length; index += 1) audio[index] = Math.max(-1, Math.min(1, audio[index]));
     const fade = Math.min(120, Math.floor(audio.length / 8));
     for (let index = 0; index < fade; index += 1) {

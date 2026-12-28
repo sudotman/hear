@@ -32,3 +32,53 @@ describe("Kitten TTS 2 frontend", () => {
     expect(spoken.endsWith(".")).toBe(true);
   });
 });
+
+describe("Kitten TTS 2 short inputs", () => {
+  // A fake model that records its input and gives every token 2 frames of
+  // 600 samples, each holding (its index + 1) / 1000, except a silent pause
+  // on the full stop and space that end the lead-in.
+  async function synthesize(text) {
+    const kitten = runtime();
+    kitten.lexicon = { ...kitten.lexicon, the: "ðə", room: "ɹˈum", was: "wʌz", quiet: "kwˈIət", and: "ænd", evening: "ˈivnɪŋ", light: "lˈIt", fell: "fˈɛl", softly: "sˈɔftli", across: "əkɹˈɔs", open: "ˈOpən", pages: "pˈAʤᵻz", of: "ʌv", book: "bˈʊk" };
+    const rows = 400;
+    const width = 4;
+    const data = new Float32Array(rows * width);
+    for (let row = 0; row < rows; row += 1) data.fill(row, row * width, (row + 1) * width);
+    kitten.config.voices.en = [{ key: "cat", name: "Cat" }];
+    kitten.voiceKeys = { cat: "cat" };
+    kitten.voices = { cat: { shape: [rows, width], data } };
+    const calls = [];
+    kitten.session = {
+      outputNames: ["waveform", "durations"],
+      async run({ input_ids: ids, style }) {
+        const count = ids.dims[1];
+        calls.push({ row: style.data[0], count });
+        const wave = new Float32Array(count * 2 * 600);
+        const pause = kitten.contextLead ? kitten.tokens(`${kitten.contextLead}. `).length - 3 : -1;
+        for (let token = 0; token < count; token += 1) {
+          if (token !== pause && token !== pause - 1) wave.fill((token + 1) / 1000, token * 1200, (token + 1) * 1200);
+        }
+        return { waveform: { data: wave }, durations: { data: new Array(count).fill(2) } };
+      },
+    };
+    const { audio } = await kitten.generate(text, { voice: "Cat" });
+    return { calls, audio, own: kitten.tokens(await kitten.phonemes(text)).length };
+  }
+
+  it("reads a short sentence after a lead-in and keeps only its own audio", async () => {
+    const { calls, audio, own } = await synthesize("A cat.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].count).toBeGreaterThan(60);
+    expect(calls[0].row).toBe(calls[0].count - 1);
+    // It starts in the pause after the lead-in, then its own first token.
+    const lead = calls[0].count - own;
+    expect(audio.slice(0, 2400).every((sample) => sample === 0)).toBe(true);
+    expect(Math.round(audio[2400 + 600] * 1000)).toBe(lead + 2);
+  });
+
+  it("reads a long sentence on its own", async () => {
+    const text = "Ada Lovelace was a cat, ".repeat(6).trim();
+    const { calls, own } = await synthesize(text);
+    expect(calls).toEqual([{ row: own - 1, count: own }]);
+  });
+});

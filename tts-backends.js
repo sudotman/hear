@@ -221,7 +221,7 @@ export class KittenWasm extends WorkerTtsBackend {
 export const KITTEN2_MODEL_OPTIONS = ["KittenML/kitten-tts-2-nano", "KittenML/kitten-tts-2-mini", "KittenML/kitten-tts-2-pico"];
 // Part of the audio cache key: bump it when the text frontend changes, so
 // sentences spoken with the old phonemes are generated again.
-export const KITTEN2_VERSION = "2.0-misaki";
+export const KITTEN2_VERSION = "2.0-misaki-context";
 
 export class Kitten2Wasm extends WorkerTtsBackend {
   constructor(callbacks, opts = {}) {
