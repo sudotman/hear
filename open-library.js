@@ -1,17 +1,16 @@
 // Two more book sources, loaded when they are first used:
-// - Wikisource: volunteer-proofread editions, downloaded as one EPUB from
-//   Wikisource's own exporter.
+// - Wikisource: volunteer-proofread editions, read chapter by chapter from
+//   Wikimedia's page API (wikisource-book.js).
 // - OpenStax: peer-reviewed textbooks, read section by section from OpenStax's
 //   public archive, without exercises, tables or figures.
-import { parseEpubInWorker } from "./epub-client.js";
 import { fetchWithTimeout, isAbortError } from "./fetch-utils.js";
 import { libraryProxyPath } from "./open-library-policy.js";
+import { loadWikisourceBook } from "./wikisource-book.js";
 
 const WIKISOURCE_ORIGIN = "https://en.wikisource.org";
 const OPENSTAX_ORIGIN = "https://openstax.org";
 const PAGE_SIZE = 24;
 const SECTION_REQUESTS = 6;
-const MAX_VOLUMES = 16;
 const WIKISOURCE_NOTE = "A volunteer-proofread edition from Wikisource.";
 
 // Validated = proofread twice against the scanned pages. Subpages (single
@@ -113,135 +112,6 @@ async function wikisourcePage({ query, topic, page, signal }) {
     if (attempt >= 2) throw new Error("Wikisource’s search is busy. Try again in a moment.");
     await wait(900 * (attempt + 1), signal);
   }
-}
-
-// The exporter's spine follows the links on the work's front page, so a plate
-// captioned "Page 121" can bring chapter 25 in first, under the title "121".
-export function arrangeWikisourceSpine(items) {
-  const content = items.filter((item) => !/(?:^|\/)(?:title|about|nav)\.xhtml$/.test(item.path));
-  // With chapters of its own, a work's front page is only its contents list.
-  const chapters = content.length > 2 ? content.filter((item) => !/(?:^|\/)c0_/.test(item.path)) : content;
-  const numbered = chapters.map((item) => ({ item, number: Number(item.path.match(/_(\d+)\.xhtml$/)?.[1]) || 0 }));
-  const strays = numbered.filter(({ item, number }) => number && /^\d+$/.test(item.title || ""));
-  const ordered = numbered.filter((entry) => !strays.includes(entry));
-  for (const stray of strays) {
-    const next = ordered.findIndex((entry) => entry.number > stray.number);
-    ordered.splice(next < 0 ? ordered.length : next, 0, { ...stray, item: { ...stray.item, title: `Chapter ${stray.number}` } });
-  }
-  return ordered.map((entry) => entry.item);
-}
-
-// Scanned chapters open by repeating their own heading ("CHAPTER I. My Early
-// Home."), which the section title has just said.
-export function trimRepeatedHeadings(blocks) {
-  const key = (value) => plain(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  let title = "";
-  let atStart = false;
-  return blocks.filter((block) => {
-    if (block.type === "h2") {
-      title = key(block.text);
-      atStart = true;
-      return true;
-    }
-    if (!atStart) return true;
-    const text = key(block.text);
-    if (text && (text === title || `${title} `.endsWith(` ${text} `) || /^(?:chapter|book|part) [\divxlc]+$/.test(text))) return false;
-    atStart = false;
-    return true;
-  });
-}
-
-// The volumes of a work whose chapters sit one level down ("Poems/Volume I/
-// Life"). The exporter follows links only from the page it is given, so such a
-// work arrives as bare title pages unless each volume is asked for by name.
-export function nestedVolumes(subpages) {
-  const inside = new Map();
-  let direct = 0;
-  for (const path of subpages) {
-    const [volume, ...rest] = path.split("/");
-    if (rest.length) inside.set(volume, (inside.get(volume) || 0) + 1);
-    else direct += 1;
-  }
-  const nested = [...inside.values()].reduce((sum, count) => sum + count, 0);
-  if (nested <= direct) return [];
-  return [...inside.keys()].sort((left, right) => volumeNumber(left) - volumeNumber(right) || left.localeCompare(right, "en", { numeric: true }));
-}
-
-function volumeNumber(name) {
-  const value = name.match(/\b(?:volume|vol\.?|book|part)\s+(\d+|[ivxlc]+)\b/i)?.[1];
-  if (!value) return Infinity;
-  if (/^\d+$/.test(value)) return Number(value);
-  const digits = [...value.toLowerCase()].map((letter) => ({ i: 1, v: 5, x: 10, l: 50, c: 100 })[letter]);
-  return digits.reduce((sum, digit, index) => sum + (digit < (digits[index + 1] || 0) ? -digit : digit), 0);
-}
-
-async function wikisourceSubpages(page, signal) {
-  const url = new URL("/w/api.php", WIKISOURCE_ORIGIN);
-  const prefix = `${page.replaceAll("_", " ")}/`;
-  Object.entries({ action: "query", format: "json", origin: "*", list: "allpages", apprefix: prefix, apfilterredir: "nonredirects", aplimit: 500 })
-    .forEach(([name, value]) => url.searchParams.set(name, String(value)));
-  const response = await fetchWithTimeout(url, { signal }, 15_000);
-  if (!response.ok) return [];
-  return ((await response.json()).query?.allpages || []).map((entry) => entry.title.slice(prefix.length));
-}
-
-async function exportWikisource(page, item, onStatus, { signal, parse }) {
-  const response = await fetchWithTimeout(libraryProxyPath({ source: "wikisource", page }), { signal }, 120_000);
-  if (!response.ok) {
-    throw new Error(response.status === 404
-      ? "That book isn’t on Wikisource."
-      : "Wikisource couldn’t prepare that book just now. Try again in a moment.");
-  }
-  const work = await parse(await response.arrayBuffer(), {
-    key: item.id,
-    title: item.title,
-    author: item.author,
-    description: item.description,
-    image: item.image,
-    language: "en",
-    source: "wikisource",
-    sourceLabel: "Wikisource",
-    sourceUrl: item.sourceUrl,
-    catalogItem: item,
-    arrangeSpine: arrangeWikisourceSpine,
-  }, { signal });
-  return { ...work, blocks: trimRepeatedHeadings(work.blocks) };
-}
-
-// One work from several, with block and section ids that stay unique.
-export function joinVolumes(volumes) {
-  let section = 0;
-  let sectionId = "";
-  return volumes.flatMap((volume) => volume.blocks).map((block, index) => {
-    if (block.type === "h2") {
-      section += 1;
-      sectionId = `chapter-${section}`;
-      return { ...block, id: sectionId, sectionId };
-    }
-    return { ...block, id: `block-${index}`, sectionId };
-  });
-}
-
-async function loadWikisourceWork(item, onStatus, { signal, parse = parseEpubInWorker }) {
-  onStatus("Asking Wikisource for the whole book");
-  const page = item.id.replace(/^wikisource:/, "");
-  const volumes = nestedVolumes(await wikisourceSubpages(page, signal).catch((error) => {
-    if (isAbortError(error)) throw error;
-    return [];
-  }));
-  if (volumes.length > MAX_VOLUMES) throw new Error(`That work has ${volumes.length} parts, too many to open at once. Paste a link to one part instead.`);
-  let work;
-  if (volumes.length) {
-    const parts = [];
-    for (const [index, volume] of volumes.entries()) {
-      onStatus(`Downloading ${volume} · ${index + 1} of ${volumes.length}`);
-      parts.push(await exportWikisource(`${page}/${volume.replaceAll(" ", "_")}`, item, onStatus, { signal, parse }));
-    }
-    work = { ...parts[0], title: item.title, blocks: joinVolumes(parts) };
-  } else {
-    work = await exportWikisource(page, item, onStatus, { signal, parse });
-  }
-  return { ...work, title: work.title.replace(/\s+\([^()]*\)$/, "") || work.title, image: item.image || work.image };
 }
 
 // ── OpenStax ────────────────────────────────────────────────────────────────
@@ -432,5 +302,5 @@ export async function findOpenLibraryBook(source, book) {
 }
 
 export function loadOpenLibraryWork(item, onStatus = () => {}, options = {}) {
-  return item.source === "openstax" ? loadOpenstaxWork(item, onStatus, options) : loadWikisourceWork(item, onStatus, options);
+  return item.source === "openstax" ? loadOpenstaxWork(item, onStatus, options) : loadWikisourceBook(item, onStatus, options);
 }

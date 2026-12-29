@@ -21,7 +21,7 @@ hear is a private, browser-based listening library for web articles, public-doma
 - use media session controls and a real `<audio>` element for natural-voice playback on iphone control center and the lock screen
 - install it as an app and use it offline, and send links, text, saved pages and documents to it from the share sheet
 
-catalog metadata comes from the public catalogs. standard ebooks uses its compatible epub editions. project gutenberg text is loaded from the corresponding [gitenberg](https://www.gitenberg.org/) mirror and remains linked to the original [gutenberg](https://www.gutenberg.org/) edition. wikisource books are downloaded whole from its own epub exporter, and openstax books are read section by section from its public archive. links to a book page at any of these sources open the book itself.
+catalog metadata comes from the public catalogs. standard ebooks uses its compatible epub editions. project gutenberg text is loaded from the corresponding [gitenberg](https://www.gitenberg.org/) mirror and remains linked to the original [gutenberg](https://www.gutenberg.org/) edition. wikisource books are read chapter by chapter from wikimedia's page api, and openstax books are read section by section from its public archive. links to a book page at any of these sources open the book itself.
 
 ## offline and sharing
 

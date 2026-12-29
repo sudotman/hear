@@ -47,7 +47,7 @@ function cleanPublicationText(value) {
     .trim();
 }
 
-function elementTextWithLineBreaks(element) {
+export function elementTextWithLineBreaks(element) {
   const clone = element.cloneNode(true);
   const explicitBreak = "\uE000";
   clone.querySelectorAll("br").forEach((node) => node.replaceWith(explicitBreak));
@@ -435,13 +435,11 @@ export function parseEpubFiles(files, options = {}) {
     || [...items.values()].find((item) => item.properties.split(/\s+/).includes("cover-image"));
   const image = coverItem ? bytesToDataUrl(files[coverItem.path], coverItem.mediaType) : (options.image || "");
 
-  let spineItems = directLocalElements(spine, "itemref")
+  const spineItems = directLocalElements(spine, "itemref")
     .filter((itemref) => itemref.getAttribute("linear") !== "no")
     .map((itemref) => items.get(itemref.getAttribute("idref")))
     .filter((item) => item && item !== navItem && /xhtml|html/.test(item.mediaType))
     .map((item) => ({ ...item, title: titles.get(item.path) || "" }));
-  // A source whose EPUBs have quirks of their own can reorder or drop items.
-  if (options.arrangeSpine) spineItems = options.arrangeSpine(spineItems);
   const chapters = [];
   for (const item of spineItems) {
     const itemChapters = extractEpubChapter(files, item, item.title, chapters.length + 1, titles);

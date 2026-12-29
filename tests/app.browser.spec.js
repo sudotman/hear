@@ -601,26 +601,77 @@ test("fills the Articles tab with today’s reading", async ({ page }) => {
   await expect(page.locator(".book-card h3")).toHaveText(["Featured Work", "Popular Work"]);
 });
 
-test("opens a Wikisource book from its catalogue, twice in one visit", async ({ page }) => {
+// Wikisource's page API: a front page whose contents are out of order in the
+// markup (a plate comes first), and chapters that repeat their own headings.
+async function mockWikisource(page) {
+  const header = '<div class="ws-header wst-header ws-noexport"><a href="./Emma_(1816)/Chapter_2">Next</a></div>';
+  const chapter = (number, name, text) => `<html><head><title>Emma (1816)/Chapter ${number}</title></head><body>${header}
+    <p>CHAPTER ${number}.</p><p>${name}.</p><p><span class="pagenum ws-noexport">[12]</span>${text}<sup class="reference">[1]</sup></p>
+    <table><tr><td>A table</td></tr></table><ol class="references"><li>A footnote.</li></ol></body></html>`;
+  const pages = {
+    "Emma_(1816)": `<html><head><title>Emma (1816)</title></head><body>${header}<p><a href="./Emma_(1816)/Chapter_2#9">Page 9</a></p>
+      <table><tr><td><a href="./Emma_(1816)/Chapter_1">I.</a></td><td>A Handsome Girl</td><td>1</td></tr>
+      <tr><td><a href="./Emma_(1816)/Chapter_2">II.</a></td><td>Mr. Weston</td><td>8</td></tr></table></body></html>`,
+    "Emma_(1816)/Chapter_1": chapter(1, "A Handsome Girl", "Emma Woodhouse, handsome, clever, and rich, with a comfortable home."),
+    "Emma_(1816)/Chapter_2": chapter(2, "Mr. Weston", "Mr. Weston was a native of Highbury,<br>and born of a respectable family."),
+    Emma: '<html><head><title>Emma</title><link rel="mw:PageProp/Category" href="./Category:Versions_pages"/></head><body><p>Versions of Emma include:</p></body></html>',
+  };
+  const requests = [];
+  await page.route(/^https:\/\/en\.wikisource\.org\/w\/rest\.php\/v1\/page\/[^/]+\/html$/, async (route) => {
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2));
+    requests.push(name);
+    // The first answer for chapter 2 is Wikimedia's "slow down".
+    const busy = name.endsWith("Chapter_2") && requests.filter((entry) => entry === name).length === 1;
+    const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Retry-After" };
+    if (busy) await route.fulfill({ status: 503, headers: { ...headers, "Retry-After": "1" }, body: "" });
+    else await route.fulfill({ status: pages[name] ? 200 : 404, headers, contentType: "text/html", body: pages[name] || "" });
+  });
   await page.route("https://en.wikisource.org/w/api.php**", (route) => route.fulfill({
     contentType: "application/json",
-    body: JSON.stringify(new URL(route.request().url()).searchParams.get("list") === "allpages"
-      ? { query: { allpages: [] } }
-      : { query: { pages: {
-        1: { index: 1, title: "Pride and Prejudice (1817)", description: "novel by Jane Austen" },
-        2: { index: 2, title: "Emma (1816)", description: "novel by Jane Austen" },
-        3: { index: 3, title: "Emma", categories: [{ title: "Category:Versions pages" }] },
-      } } }),
+    body: JSON.stringify({ query: { pages: {
+      1: { index: 1, title: "Emma (1816)", description: "novel by Jane Austen" },
+      2: { index: 2, title: "Emma", categories: [{ title: "Category:Versions pages" }] },
+    } } }),
   }));
-  await page.route(/\/library\?source=wikisource/, (route) => route.fulfill({ contentType: "application/epub+zip", body: standardEpubFixture() }));
+  return requests;
+}
+
+test("reads a Wikisource book chapter by chapter, in order", async ({ page }) => {
+  const requests = await mockWikisource(page);
+  const proxied = [];
+  page.on("request", (request) => { if (new URL(request.url()).pathname === "/library") proxied.push(request.url()); });
   await page.goto("/");
   await page.getByRole("button", { name: "Wikisource" }).click();
-  await expect(page.locator(".book-item")).toHaveCount(2);
-  await page.getByRole("button", { name: "Open Pride and Prejudice by Jane Austen" }).click();
-  await expect(page.locator("#article-kicker")).toHaveText("Wikisource · listening edition");
-  await expect(page).toHaveURL(/source=wikisource&book=Pride_and_Prejudice/);
-  // Safari can refuse to start the same worker script again (epub-client.js).
-  await page.goBack();
+  await expect(page.locator(".book-item")).toHaveCount(1);
   await page.getByRole("button", { name: "Open Emma by Jane Austen" }).click();
-  await expect(page).toHaveURL(/book=Emma/);
+  await expect(page.locator("#article-kicker")).toHaveText("Wikisource · listening edition");
+  await expect(page).toHaveURL(/source=wikisource&book=Emma/);
+  await expect(page.locator("#article-copy > h2")).toHaveText(["A Handsome Girl", "Mr. Weston"]);
+  // Not the printed headings, page numbers, tables or footnotes.
+  await expect(page.locator("#article-copy > p")).toHaveText([
+    "Emma Woodhouse, handsome, clever, and rich, with a comfortable home.",
+    /^Mr\. Weston was a native of Highbury,\s*and born of a respectable family\.$/,
+  ]);
+  expect(requests.filter((name) => name.endsWith("Chapter_2"))).toHaveLength(2);
+  expect(proxied).toEqual([]);
+  // The refusal the test asked for is logged by the browser.
+  browserErrors.get(page).length = 0;
+});
+
+test("explains a Wikisource link that only lists editions", async ({ page }) => {
+  await mockWikisource(page);
+  await page.goto("/?source=wikisource&book=Emma");
+  await expect(page.locator("#toast")).toContainText("lists several editions");
+});
+
+test("opens two EPUBs in one visit", async ({ page }) => {
+  // Safari can refuse to start the same worker script again (epub-client.js).
+  await page.goto("/");
+  for (const name of ["first.epub", "second.epub"]) {
+    await page.locator("#document-input").setInputFiles({ name, mimeType: "application/epub+zip", buffer: standardEpubFixture() });
+    await expect(page.locator("#article-copy")).toBeVisible();
+    await expect(page.locator("#article-kicker")).toContainText("My EPUB");
+    await page.goBack();
+    await expect(page.locator("#article-copy")).toBeHidden();
+  }
 });
